@@ -191,6 +191,9 @@ schedule_analysis:
   high_float_max_pct: 5
   long_activity_max_pct: 5
   critical_share_watch_pct: 40
+  leads_max: 0                 # DCMA: no leads (negative lags)
+  lags_max_pct: 5              # DCMA: at most 5 % of links carry a lag
+  fs_min_pct: 90               # DCMA: at least 90 % of links are finish-to-start
   gate_windows: {G25: [20, 32], G50: [44, 58]}   # elapsed % in which an update's SPI/CPI is offered to the forecast
 
 weather:

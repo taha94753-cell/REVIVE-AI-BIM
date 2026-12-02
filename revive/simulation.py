@@ -9,7 +9,7 @@ Two sources of uncertainty are sampled together (default 2,000 runs):
   2. Activity-level variation. Each remaining activity duration is multiplied by a
      triangular factor (config: simulation.activity_spread, default 0.92 / 1.00 / 1.12,
      skewed late as construction durations usually are).
-Every run is pushed through the same CPM network, with and without the crash days
+Every run is pushed through the same CPM network (FS/SS/FF/SF links and lags), with and without the crash days
 chosen by the LP (crash days scale with the sampled duration).
 
 What drives the finish (criticality index, ported from the REVIVE web app): in every
@@ -23,7 +23,7 @@ from __future__ import annotations
 import numpy as np
 
 from .config import load_config
-from .scheduling import DAYS_PER_MONTH, Activity, topo_order
+from .scheduling import DAYS_PER_MONTH, Activity, effective_lag, start_bound, topo_order
 
 
 def _forward(order, active, preds, t0, dur: np.ndarray, idx: dict):
@@ -35,11 +35,13 @@ def _forward(order, active, preds, t0, dur: np.ndarray, idx: dict):
     for a in order:
         j = idx[a.id]
         start = np.full(n, float(t0))
-        for p in preds[a.id]:
+        for link in preds[a.id]:
+            p, kind, lag = (link, "FS", 0.0) if isinstance(link, str) else link
             if p in active:
                 k = idx[p]
-                later = ef[:, k] > start
-                start = np.where(later, ef[:, k], start)
+                bound = start_bound(kind, lag, ef[:, k] - dur[:, k], ef[:, k], dur[:, j])
+                later = bound > start
+                start = np.where(later, bound, start)
                 driver[:, j] = np.where(later, k, driver[:, j])
         ef[:, j] = start + dur[:, j]
     return ef, driver
@@ -80,7 +82,8 @@ def simulate(acts: list[Activity], fc: dict, crash_days: dict, deadline: float, 
     if not order:
         return None
     idx = {a.id: j for j, a in enumerate(order)}
-    preds = {a.id: a.preds for a in order}
+    done = fc.get("done") or {}
+    preds = {a.id: [(p, a.link(p)[0], effective_lag(*a.link(p), done.get(p, 0.0))) for p in a.preds] for a in order}
     t0, planned, k = fc["t0"], fc["planned_finish"], fc["k"]
     d_fc = np.array([fc["forecast_durations"][a.id] for a in order])
     unit = d_fc / k                                  # remaining durations before ML scaling

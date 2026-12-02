@@ -113,7 +113,7 @@ def apply_weather(acts, fc: dict, offsets: list[int]) -> dict:
     if added:
         for i, n in added.items():
             fc["forecast_durations"][i] += n
-        fc["forecast"] = cpm(acts, fc["forecast_durations"], t0=t0, active=active)
+        fc["forecast"] = cpm(acts, fc["forecast_durations"], t0=t0, active=active, done=fc.get("done"))
         fc["forecast_finish"] = fc["forecast"]["finish"]
     return {"lost_days_ahead": len(offs),
             "affected": [{"id": i, "name": by_id[i].name, "days": n} for i, n in added.items()],

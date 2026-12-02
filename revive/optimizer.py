@@ -2,7 +2,7 @@
 Recovery optimiser — linear programme (time-cost trade-off / CPM crashing).
 
 Sets and data (remaining activities only, from the ML-driven forecast)
-  i in A            remaining activities, (i, j) in P  finish-to-start links
+  i in A            remaining activities, (i, j) in P  links of type FS, SS, FF or SF with lag g_ij
   d_i               forecast remaining duration of i (days)
   c_i               crash cost per day recovered on i (PKR/day)
   u_i               maximum crashable days on i  (= crash fraction x d_i)
@@ -18,7 +18,10 @@ Decision variables
 
 Model
   minimise   Z = sum_i c_i y_i  +  LD * L
-  subject to S_j >= S_i + d_i - y_i      for every (i, j) in P    (precedence)
+  subject to S_j >= S_i + d_i - y_i + g_ij                     FS   (precedence, by link type;
+             S_j >= S_i + g_ij                                SS    crashed durations d - y)
+             S_j + d_j - y_j >= S_i + d_i - y_i + g_ij        FF
+             S_j + d_j - y_j >= S_i + g_ij                    SF
              T   >= S_i + d_i - y_i      for every i              (finish)
              L   >= T - D                                           (lateness)
              sum_i c_i y_i <= B                                     (budget, optional)
@@ -32,7 +35,7 @@ from __future__ import annotations
 import pulp
 
 from .config import load_config
-from .scheduling import Activity, cpm
+from .scheduling import Activity, cpm, effective_lag, start_bound
 
 
 def _var(prob, name, low=None, up=None):
@@ -64,10 +67,15 @@ def _solve(acts, fc, deadline, ld_per_day, budget=None, hard_finish=None):
     L = _var(prob, "L", 0)
     crash_cost = pulp.lpSum(by_id[i].crash_cost_per_day * y[i] for i in by_id)
     prob += crash_cost + ld_per_day * L + 1e-3 * T
+    done = fc.get("done") or {}
     for j, a in by_id.items():
         for i in a.preds:
             if i in by_id:
-                prob += S[j] >= S[i] + d[i] - y[i], f"prec_{i}_{j}"
+                kind, lag = a.link(i)
+                lag = effective_lag(kind, lag, done.get(i, 0.0))
+                # successor start (or finish) after predecessor finish (or start), plus the lag; crashed durations
+                es_p, ef_p, d_s = S[i], S[i] + d[i] - y[i], d[j] - y[j]
+                prob += S[j] >= start_bound(kind, lag, es_p, ef_p, d_s), f"prec_{i}_{j}"
     for i in by_id:
         prob += T >= S[i] + d[i] - y[i], f"fin_{i}"
     prob += L >= T - deadline, "late"
@@ -91,7 +99,7 @@ def optimise(acts: list[Activity], fc: dict, ld_per_day: float | None = None, bu
     active = set(fc["active"])
     d = fc["forecast_durations"]
     new_dur = {i: d[i] - crash[i] for i in active}
-    rec = cpm(acts, new_dur, t0=fc["t0"], active=active)
+    rec = cpm(acts, new_dur, t0=fc["t0"], active=active, done=fc.get("done"))
     by_id = {a.id: a for a in acts}
     crash_cost = sum(by_id[i].crash_cost_per_day * crash[i] for i in active)
     late_before = max(0.0, fc["forecast_finish"] - deadline)
@@ -125,7 +133,7 @@ def time_cost_curve(acts: list[Activity], fc: dict, ld_per_day: float, deadline:
     active = set(fc["active"])
     by_id = {a.id: a for a in acts}
     d = fc["forecast_durations"]
-    fastest = cpm(acts, {i: d[i] * (1 - by_id[i].crash_fraction) for i in active}, t0=fc["t0"], active=active)["finish"]
+    fastest = cpm(acts, {i: d[i] * (1 - by_id[i].crash_fraction) for i in active}, t0=fc["t0"], active=active, done=fc.get("done"))["finish"]
     slowest = fc["forecast_finish"]
     out = []
     for k in range(points):

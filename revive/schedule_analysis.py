@@ -39,6 +39,7 @@ MAX_UPDATES = 60
 DEFAULTS = {"working_days_per_month": 26, "min_cost_coverage": 0.5, "max_periods": 120, "top_resources": 6,
             "high_float_days": 44, "long_activity_days": 44, "open_ends_max_pct": 5, "high_float_max_pct": 5,
             "long_activity_max_pct": 5, "critical_share_watch_pct": 40,
+            "leads_max": 0, "lags_max_pct": 5, "fs_min_pct": 90,
             "gate_windows": {"G25": [20, 32], "G50": [44, 58]}}
 
 
@@ -203,12 +204,18 @@ def quality(acts, base) -> dict:
     cfg = settings()
     n = len(acts) or 1
     succ = {a.id: 0 for a in acts}
-    links = 0
+    links, kinds, lagged, leads = 0, {"FS": 0, "SS": 0, "FF": 0, "SF": 0}, [], []
     for a in acts:
         for p in a.preds:
             if p in succ:
                 succ[p] += 1
                 links += 1
+                kind, lag = a.link(p)
+                kinds[kind] += 1
+                if lag > 0:
+                    lagged.append(f"{p}>{a.id}")
+                elif lag < 0:
+                    leads.append(f"{p}>{a.id}")
     no_pred = [a.id for a in acts if not a.preds]
     no_succ = [a.id for a in acts if succ[a.id] == 0]
     open_ends = max(0, len(no_pred) - 1) + max(0, len(no_succ) - 1)      # one start and one finish are expected
@@ -229,11 +236,22 @@ def quality(acts, base) -> dict:
         {"key": "long_activities", "label": f"Activities longer than {cfg['long_activity_days']} days", "value": len(long_acts),
          "pct": pct(len(long_acts), len(work) or 1), "ok": pct(len(long_acts), len(work) or 1) <= cfg["long_activity_max_pct"],
          "note": "Long activities hide progress: split them so % complete can be judged.", "ids": long_acts[:8]},
+        {"key": "leads", "label": "Leads (negative lags)", "value": len(leads), "pct": pct(len(leads), links or 1),
+         "ok": len(leads) <= cfg["leads_max"],
+         "note": "A lead lets a successor start before its predecessor allows; it hides the real logic.", "ids": leads[:8]},
+        {"key": "lags", "label": "Lags", "value": len(lagged), "pct": pct(len(lagged), links or 1),
+         "ok": pct(len(lagged), links or 1) <= cfg["lags_max_pct"],
+         "note": "Lags are waiting time no one can manage; model curing or approvals as activities where you can.",
+         "ids": lagged[:8]},
+        {"key": "fs_share", "label": "Finish-to-start links", "value": kinds["FS"], "pct": pct(kinds["FS"], links or 1),
+         "ok": pct(kinds["FS"], links or 1) >= cfg["fs_min_pct"],
+         "note": f"Most links should be finish-to-start. Here: SS {kinds['SS']}, FF {kinds['FF']}, SF {kinds['SF']}. "
+                 "All link types and lags are used in the dates.", "ids": []},
         {"key": "critical_share", "label": "Critical activities", "value": len(crit), "pct": pct(len(crit), len(work) or 1),
          "ok": pct(len(crit), len(work) or 1) <= cfg["critical_share_watch_pct"],
          "note": "A large critical share leaves little room to absorb a slip.", "ids": [a.id for a in crit][:8]},
     ]
-    return {"activities": len(acts), "milestones": len(acts) - len(work), "links": links,
+    return {"activities": len(acts), "milestones": len(acts) - len(work), "links": links, "link_types": kinds,
             "links_per_activity": round(links / n, 2), "planned_days": _r(base["finish"], 1),
             "critical_days_share_pct": pct(sum(a.duration for a in crit), sum(a.duration for a in work) or 1),
             "float": {"zero": sum(v < 1e-6 for v in tf), "up_to_10": sum(1e-6 <= v <= 10 for v in tf),
@@ -247,7 +265,8 @@ def compare(base_acts, upd_acts) -> dict:
     b, u = {a.id: a for a in base_acts}, {a.id: a for a in upd_acts}
     added, removed = [i for i in u if i not in b], [i for i in b if i not in u]
     retimed = [i for i in u if i in b and abs(u[i].duration - b[i].duration) > 0.01]
-    relinked = [i for i in u if i in b and set(u[i].preds) != set(b[i].preds)]
+    logic = lambda a: {(p, *a.link(p)) for p in a.preds}
+    relinked = [i for i in u if i in b and logic(u[i]) != logic(b[i])]
     return {"matched": len(u) - len(added), "added": len(added), "removed": len(removed), "retimed": len(retimed),
             "relinked": len(relinked), "added_ids": added[:8], "removed_ids": removed[:8], "retimed_ids": retimed[:8],
             "revised": bool(added or removed or retimed or relinked)}

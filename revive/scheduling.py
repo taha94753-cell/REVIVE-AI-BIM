@@ -10,12 +10,24 @@ Forecast logic (how the AI prediction reaches the schedule)
      scaled by one factor k chosen so the forecast finish equals the finish date
      implied by the ML forecast:  finish = planned_duration x (1 + overrun/100).
      (Uniform scaling is a transparent simplification; it keeps the network logic
-     and the critical path intact.)
+     and the critical path intact.) Lags are waiting time (curing, approvals), so they
+     are not scaled; a lead or lag from a predecessor already under way is reduced by
+     the part of the predecessor already done.
+
+Relationships (precedence diagramming method)
+  Every link carries a type and a lag in working days (negative = lead):
+      FS  successor starts after the predecessor finishes      ES_s >= EF_p + lag
+      SS  successor starts after the predecessor starts         ES_s >= ES_p + lag
+      FF  successor finishes after the predecessor finishes     EF_s >= EF_p + lag
+      SF  successor finishes after the predecessor starts       EF_s >= ES_p + lag
+  No activity starts before the data date (t0). The backward pass mirrors the same four rules.
+  In the CSV layout a predecessor is written "A03" (finish-to-start, no lag), "A03:SS+5" or "A03:FF-2".
 """
 from __future__ import annotations
 
 import csv
 import math
+import re
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,6 +51,10 @@ class Activity:
     ifc_storey: str = "*"
     ifc_types: list[str] = field(default_factory=list)
     weather_sensitive: bool | None = None
+    rel: dict[str, tuple[str, float]] = field(default_factory=dict)   # predecessor -> (type, lag days); FS 0 if absent
+
+    def link(self, pred: str) -> tuple[str, float]:
+        return self.rel.get(pred, ("FS", 0.0))
 
     @property
     def is_weather_sensitive(self) -> bool:
@@ -55,6 +71,62 @@ class Activity:
         return max(0.0, min(0.6, self.crash_max_days / self.duration))
 
 
+LINK_TYPES = ("FS", "SS", "FF", "SF")
+_PRED = re.compile(r"^(.+?)(?::(FS|SS|FF|SF)(?:\s*([+-]\s*\d+(?:\.\d+)?))?)?$", re.I)
+
+
+def parse_preds(text: str) -> tuple[list[str], dict[str, tuple[str, float]]]:
+    """'A01; A02:SS+3; A04:FF-2' -> ids and the links that are not plain finish-to-start."""
+    ids, rel = [], {}
+    for part in (text or "").replace(",", ";").split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        m = _PRED.match(part)
+        pid, kind, lag = m.group(1).strip(), (m.group(2) or "FS").upper(), float((m.group(3) or "0").replace(" ", ""))
+        if pid not in ids:
+            ids.append(pid)
+        if kind != "FS" or lag:
+            rel[pid] = (kind, lag)
+    return ids, rel
+
+
+def format_preds(a: "Activity") -> str:
+    out = []
+    for p in a.preds:
+        kind, lag = a.link(p)
+        out.append(p if kind == "FS" and not lag else f"{p}:{kind}{lag:+g}" if lag else f"{p}:{kind}")
+    return ";".join(out)
+
+
+def start_bound(kind: str, lag, es_p, ef_p, d_s):
+    """Earliest start a link allows the successor (works on floats and numpy arrays)."""
+    if kind == "SS":
+        return es_p + lag
+    if kind == "FF":
+        return ef_p + lag - d_s
+    if kind == "SF":
+        return es_p + lag - d_s
+    return ef_p + lag
+
+
+def finish_bound(kind: str, lag, ls_s, lf_s, d_p):
+    """Latest finish a link allows the predecessor."""
+    if kind == "SS":
+        return ls_s - lag + d_p
+    if kind == "FF":
+        return lf_s - lag
+    if kind == "SF":
+        return lf_s - lag + d_p
+    return ls_s - lag
+
+
+def effective_lag(kind: str, lag: float, done: float) -> float:
+    """A start-based link (SS, SF) from a predecessor already under way counts from the data date, so the part of
+    the predecessor already done is taken off its lag. Finish-based links are unaffected."""
+    return max(0.0, lag - done) if kind in ("SS", "SF") and done > 0 and lag > 0 else lag
+
+
 def load_schedule(file: str | Path | None = None) -> list[Activity]:
     """The scoped project's schedule (or `file`). A scoped project with a linked BOQ gets crash costs from it."""
     scoped = file is None
@@ -62,10 +134,10 @@ def load_schedule(file: str | Path | None = None) -> list[Activity]:
     acts = []
     with open(file, newline="", encoding="utf-8-sig") as fh:
         for row in csv.DictReader(fh):
+            preds, rel = parse_preds(row.get("predecessors") or "")
             acts.append(Activity(
                 id=row["id"].strip(), name=row["name"].strip(), wbs=row.get("wbs", row["id"]).strip(),
-                duration=float(row["duration_days"]),
-                preds=[p.strip() for p in (row.get("predecessors") or "").replace(",", ";").split(";") if p.strip()],
+                duration=float(row["duration_days"]), preds=preds, rel=rel,
                 crash_max_days=float(row["crash_max_days"]) if row.get("crash_max_days") else None,
                 crash_cost_per_day=float(row.get("crash_cost_per_day_pkr") or 0),
                 crash_method=(row.get("crash_method") or "").strip(),
@@ -97,7 +169,7 @@ def write_schedule_csv(acts: list[Activity], dest: str | Path) -> Path:
         w.writeheader()
         for a in acts:
             w.writerow({"id": a.id, "name": a.name, "wbs": a.wbs, "duration_days": a.duration,
-                        "predecessors": ";".join(a.preds), "crash_max_days": a.crash_max_days,
+                        "predecessors": format_preds(a), "crash_max_days": a.crash_max_days,
                         "crash_cost_per_day_pkr": a.crash_cost_per_day, "crash_method": a.crash_method,
                         "trade": a.trade, "ifc_storey": a.ifc_storey if a.ifc_storey != "*" else "",
                         "ifc_types": ";".join(a.ifc_types),
@@ -111,6 +183,9 @@ def validate(acts: list[Activity]) -> None:
         for p in a.preds:
             if p not in ids:
                 raise ValueError(f"Activity {a.id} lists unknown predecessor {p}")
+        for p, (kind, lag) in a.rel.items():
+            if p not in a.preds or kind not in LINK_TYPES or not math.isfinite(lag):
+                raise ValueError(f"Activity {a.id} has a bad link from {p}")
     topo_order(acts)  # raises on cycles
 
 
@@ -136,15 +211,19 @@ def topo_order(acts: list[Activity]) -> list[Activity]:
 
 
 def cpm(acts: list[Activity], durations: dict[str, float] | None = None, t0: float = 0.0,
-        active: set[str] | None = None) -> dict:
-    """Forward/backward pass. `active` limits the network to remaining activities."""
+        active: set[str] | None = None, done: dict[str, float] | None = None) -> dict:
+    """Forward/backward pass with FS/SS/FF/SF links and lags. `active` limits the network to remaining
+    activities; `done` (days of each activity already worked) shortens start-based lags (effective_lag)."""
     durations = durations or {a.id: a.duration for a in acts}
+    done = done or {}
     order = [a for a in topo_order(acts) if active is None or a.id in active]
     ids = {a.id for a in order}
+    lag = {(a.id, p): (a.link(p)[0], effective_lag(*a.link(p), done.get(p, 0.0))) for a in order for p in a.preds if p in ids}
     es, ef = {}, {}
     for a in order:
-        start = max([ef[p] for p in a.preds if p in ids] + [t0])
-        es[a.id], ef[a.id] = start, start + durations[a.id]
+        d = durations[a.id]
+        start = max([start_bound(k, g, es[p], ef[p], d) for p in a.preds if p in ids for k, g in [lag[(a.id, p)]]] + [t0])
+        es[a.id], ef[a.id] = start, start + d
     finish = max(ef.values()) if ef else t0
     succ = {a.id: [] for a in order}
     for a in order:
@@ -153,8 +232,9 @@ def cpm(acts: list[Activity], durations: dict[str, float] | None = None, t0: flo
                 succ[p].append(a.id)
     ls, lf = {}, {}
     for a in reversed(order):
-        lf[a.id] = min([ls[s] for s in succ[a.id]] + [finish])
-        ls[a.id] = lf[a.id] - durations[a.id]
+        d = durations[a.id]
+        lf[a.id] = min([finish_bound(*lag[(s, a.id)], ls[s], lf[s], d) for s in succ[a.id]] + [finish])
+        ls[a.id] = lf[a.id] - d
     tf = {i: max(0.0, ls[i] - es[i]) for i in es}
     return {"es": es, "ef": ef, "ls": ls, "lf": lf, "tf": tf, "finish": finish,
             "critical": [i for i in es if tf[i] < 1e-6]}
@@ -175,12 +255,13 @@ def forecast(acts: list[Activity], elapsed_fraction: float, spi: float | None,
         pct[a.id] = round(p, 4)
         remaining[a.id] = a.duration * (1 - p)
     active = {a.id for a in acts if pct[a.id] < 1.0}
-    unit = cpm(acts, remaining, t0=t0, active=active)
+    done = {a.id: a.duration * pct[a.id] for a in acts}
+    unit = cpm(acts, remaining, t0=t0, active=active, done=done)
     span = max(unit["finish"] - t0, 1e-6)
     target_finish = planned * (1 + predicted_overrun_pct / 100.0)
     k = max(0.3, (target_finish - t0) / span)
     fdur = {i: remaining[i] * k for i in active}
-    fc = cpm(acts, fdur, t0=t0, active=active)
+    fc = cpm(acts, fdur, t0=t0, active=active, done=done)
     return {"baseline": base, "planned_finish": planned, "t0": t0, "earned_schedule": earned, "spi_used": spi,
             "pct_complete": pct, "active": sorted(active), "k": k, "forecast_durations": fdur,
-            "forecast": fc, "forecast_finish": fc["finish"]}
+            "forecast": fc, "forecast_finish": fc["finish"], "done": done}

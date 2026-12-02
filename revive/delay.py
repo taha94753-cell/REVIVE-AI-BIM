@@ -149,7 +149,7 @@ def schedule_update(acts, base, at: float, es: float, activity_pct: dict | None 
                                                              else _clamp((es - base["es"][a.id]) / d))
     remaining = {a.id: a.duration * (1 - pct[a.id]) for a in acts}
     active = {a.id for a in acts if pct[a.id] < 1.0 - 1e-9}
-    upd = cpm(acts, remaining, t0=at, active=active)
+    upd = cpm(acts, remaining, t0=at, active=active, done={a.id: a.duration * pct[a.id] for a in acts})
     return {"pct": pct, "remaining": remaining, "active": active, "cpm": upd,
             "finish": upd["finish"] if active else at}
 
