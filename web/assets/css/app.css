@@ -1018,6 +1018,8 @@ body.site{background:#061430}
 #boq .dl-kpis{grid-template-columns:repeat(4,1fr);margin-bottom:16px}
 @media (max-width:760px){#boq .dl-kpis{grid-template-columns:1fr 1fr}}
 #boq-items input{width:100%;min-width:160px}
+#boq-shares input{width:96px;text-align:right}
+#boq-prem{max-width:140px}
 #sched-updates td .btn{padding:2px 10px}
 #sched-suggest .note{margin:12px 0 0;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .q-ok{color:var(--go)}

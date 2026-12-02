@@ -144,3 +144,48 @@ def test_another_company_gets_404_and_bad_files_are_refused(client, other):
     assert bad.status_code == 400
     bad = client.post(f"/api/projects/{pid}/boq", files={"file": ("boq.pdf", b"%PDF-1.4", "application/pdf")})
     assert bad.status_code == 400
+
+
+FIXTURE = __import__("pathlib").Path(__file__).parent / "fixtures" / "boq_two_row_header.xls"
+
+
+def test_legacy_xls_with_a_two_row_header_and_ditto_items():
+    d = boq.read_boq(FIXTURE, "boq.xls")                 # "Rate" above "in figures"; a "Rate in words" column
+    assert [i["amount"] for i in d["items"]] == [1_500_000, 160_000, 200_000]
+    acts = load_schedule()
+    boq.suggest(d["items"], acts)
+    ditto, prov = d["items"][1], d["items"][2]
+    assert ditto["context"].startswith("Brick masonry") and set(ditto["activities"]) == {"A13", "A14", "A15", "A16"}
+    assert prov["source"] == "none"                      # provisional sums are never suggested
+
+
+def test_trade_wide_items_spread_over_the_whole_trade(tmp_path):
+    acts = load_schedule()
+    d = read(tmp_path, b"Description,Qty,Rate\nSteel reinforcement Grade 60 deformed bars,10,290000\n", "r.csv")
+    boq.suggest(d["items"], acts)
+    structure = {a.id for a in acts if a.trade == "Structure"}
+    assert set(d["items"][0]["activities"]) == structure  # every structural activity, the roof slab included
+
+
+def test_contract_assumptions_replace_the_defaults_and_coverage_is_listed(client):
+    pid = new_project(client)["id"]
+    client.post(f"/api/projects/{pid}/boq", files={"file": ("boq.xlsx", workbook(activity_column=True), "application/octet-stream")})
+    b = client.get(f"/api/projects/{pid}/boq").json()
+    assert b["assumptions"]["premium_source"] == "default" and any("VERIFY" in n for n in b["notes"])
+    a02 = next(a for a in b["activities"] if a["id"] == "A02")
+    r = client.post(f"/api/projects/{pid}/boq/assumptions",
+                    json={"acceleration_premium_pct": 100, "labour_plant_share_pct": {"Structure": 50}})
+    b2 = r.json()
+    assert b2["assumptions"]["premium_source"] == "project" and b2["assumptions"]["labour_plant_share"]["Structure"] == 0.5
+    assert next(a for a in b2["activities"] if a["id"] == "A02")["crash_cost_per_day"] == 2 * a02["crash_cost_per_day"]
+    a03 = next(a for a in b2["activities"] if a["id"] == "A03")
+    assert a03["labour_plant"] == round(2_000_000 * 0.5)  # the contract's Structure share, not the default
+    assert {u["id"] for u in b2["unpriced"]} >= {"A01", "A23"} and b2["activity_coverage_pct"] < 50
+    # a re-issued BOQ keeps the contract's figures; a share of null goes back to the default
+    client.post(f"/api/projects/{pid}/boq", files={"file": ("boq.xlsx", workbook(), "application/octet-stream")})
+    b3 = client.post(f"/api/projects/{pid}/boq/assumptions", json={"labour_plant_share_pct": {"Structure": None}}).json()
+    assert b3["assumptions"]["acceleration_premium"] == 1.0
+    assert b3["assumptions"]["share_sources"]["Structure"] == "default"
+    assert client.post(f"/api/projects/{pid}/boq/assumptions", json={"acceleration_premium_pct": 900}).status_code == 422
+    bad = client.post(f"/api/projects/{pid}/boq", files={"file": ("boq.xls", b"not an xls", "application/octet-stream")})
+    assert bad.status_code == 400

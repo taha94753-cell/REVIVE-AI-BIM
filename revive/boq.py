@@ -3,21 +3,26 @@ Bill of quantities (BOQ): read the priced BOQ, link its items to schedule activi
 linked amounts into (1) each activity's budget, so progress can be weighted by cost, and (2) each
 activity's crash cost per day, so the recovery plan prices acceleration from the contract's own rates.
 
-Reading (.xlsx or .csv)
+Reading (.xlsx, legacy .xls or .csv)
   * Every sheet is a bill. On each sheet the header row is found in the first 40 rows: it needs a
-    description column, a quantity column and a rate or amount column. Sheets without a quantity column
+    description column, a quantity column and a rate or amount column. A header split over two rows
+    ("Rate" above "in figures") is read as one. Sheets without a quantity column
     (bill summaries, grand summary) are skipped, so a summary is never counted twice.
   * Item rows carry a quantity and a rate, or an amount (lump sums). Amount = quantity x rate when the
     amount is blank; when both are given the file's amount is used and a mismatch over 1 % is reported.
   * Rows that are headings, totals, carried or brought forward are skipped and counted.
   * Optional columns: "Activity" (one or more schedule activity ids, "A06;A08") and "Labour and plant %"
     (the share of the rate that is labour and plant, from the rate analysis).
-  * .xlsx is read with openpyxl in read-only mode, which parses the workbook XML through defusedxml.
+  * .xlsx is read with openpyxl in read-only mode, which parses the workbook XML through defusedxml;
+    legacy .xls with xlrd. Each item remembers the section heading above it, and a "Ditto ..." item the
+    item it repeats, so the link suggestions can use them.
 
 Linking items to activities
   * An activity id in the file is used as given (source "file").
   * Otherwise REVIVE suggests the best match by construction keywords (excavation, RCC, slab, masonry ...).
-    Several equally good matches (the same slab on every floor) all get the item. A suggestion counts
+    Several equally good matches (the same slab on every floor) all get the item; an item that only shares
+    its trade with the activities (reinforcement, formwork) is spread over every activity of that trade.
+    A suggestion counts
     only after a person accepts it (source "confirmed"); until then it is shown but not used.
   * An item linked to several activities is split between them in proportion to their durations.
 
@@ -27,6 +32,8 @@ Crash cost (assumptions in config.yaml, marked VERIFY)
       crash cost per day_i = labour-and-plant amount_i x premium / d_i
   Materials cost the same however fast they are placed, so only the labour-and-plant share is priced.
   The labour-and-plant share comes from the item's own column, else from the activity's trade, else the default.
+  The premium and the shares can be set per project from its contract and rate analysis (set_assumptions);
+  otherwise the config.yaml values apply, and the page says they are unverified defaults.
 """
 from __future__ import annotations
 
@@ -111,17 +118,34 @@ def _num(v) -> float | None:
         return None
 
 
+PREFIX_KEYS = ("desc", "lp", "qty", "rate", "amount")
+
+
+def _match_header(cells: list[str]) -> dict | None:
+    found: dict[str, int] = {}
+    for key, names in COLS.items():
+        for j, c in enumerate(cells):
+            if not c or j in found.values() or "word" in c:
+                continue
+            if c in names or (key in PREFIX_KEYS and any(c.startswith(n + " ") for n in names)):
+                found[key] = j
+                break
+    return found if "desc" in found and "qty" in found and ("rate" in found or "amount" in found) else None
+
+
 def _find_header(rows: list[list]) -> tuple[int, dict] | None:
+    """(first data row, columns). Tries each row alone, then each row joined to the one below it."""
     for r, row in enumerate(rows[:HEAD_SCAN]):
-        cells = [_norm(c) for c in row]
-        found: dict[str, int] = {}
-        for key, names in COLS.items():
-            for j, c in enumerate(cells):
-                if c and j not in found.values() and (c in names or (key in ("desc", "lp") and any(c.startswith(n) for n in names))):
-                    found[key] = j
-                    break
-        if "desc" in found and "qty" in found and ("rate" in found or "amount" in found):
-            return r, found
+        found = _match_header([_norm(c) for c in row])
+        if found:
+            return r + 1, found
+        if r + 1 < len(rows):
+            below = rows[r + 1]
+            width = max(len(row), len(below))
+            cell = lambda rr, j: rr[j] if j < len(rr) and rr[j] is not None else ""
+            found = _match_header([_norm(f"{cell(row, j)} {cell(below, j)}") for j in range(width)])
+            if found:
+                return r + 2, found
     return None
 
 
@@ -130,10 +154,11 @@ def _sheet_items(title: str, rows: list[list], report: dict, cap: int, out: list
     if head is None:
         report["sheets_skipped"].append(title)
         return
-    r0, col = head
+    start, col = head
     report["sheets_read"].append(title)
     cell = lambda row, k: row[col[k]] if k in col and col[k] < len(row) else None
-    for row in rows[r0 + 1:]:
+    section, last_desc = "", ""
+    for row in rows[start:]:
         desc = re.sub(r"\s+", " ", str(cell(row, "desc") or "")).strip()
         qty, rate, amount = _num(cell(row, "qty")), _num(cell(row, "rate")), _num(cell(row, "amount"))
         if not desc and qty is None and amount is None:
@@ -146,6 +171,8 @@ def _sheet_items(title: str, rows: list[list], report: dict, cap: int, out: list
             amount = qty * rate
         if amount is None or amount <= 0 or not desc:
             report["heading_rows_skipped"] += 1
+            if desc and qty is None:
+                section = desc[:120]          # a heading: the items below belong to it
             continue
         if qty is not None and rate is not None and abs(qty * rate - amount) > 0.01 * amount + 1:
             report["amount_mismatches"] += 1
@@ -155,8 +182,12 @@ def _sheet_items(title: str, rows: list[list], report: dict, cap: int, out: list
         acts = [a.strip()[:40] for a in re.split(r"[;,\s]+", str(cell(row, "activity") or "")) if a.strip()]
         lp = _num(cell(row, "lp"))
         lp = None if lp is None else max(0.0, min(1.0, lp / 100.0 if lp > 1 else lp))
+        ditto = bool(re.match(r"(?i)^(ditto|do\b|-do-|as above|same as)", desc))
+        context = last_desc if ditto else ""
+        if not ditto:
+            last_desc = desc
         out.append({"n": len(out), "bill": title[:60], "no": str(cell(row, "no") or "").strip()[:20],
-                    "desc": desc[:300], "unit": str(cell(row, "unit") or "").strip()[:12],
+                    "desc": desc[:300], "context": context[:300], "section": section, "unit": str(cell(row, "unit") or "").strip()[:12],
                     "qty": qty, "rate": rate, "amount": round(amount, 2), "lp_share": lp,
                     "activities": acts[:20], "source": "file" if acts else "none"})
 
@@ -182,6 +213,28 @@ def _rows_xlsx(path: Path) -> list[tuple[str, list[list]]]:
         wb.close()
 
 
+def _rows_xls(path: Path) -> list[tuple[str, list[list]]]:
+    try:
+        import xlrd
+    except ImportError as exc:     # pragma: no cover - xlrd is in requirements.txt
+        raise ValueError("This server cannot read .xls: save the BOQ as .xlsx and upload it again.") from exc
+    try:
+        book = xlrd.open_workbook(str(path), on_demand=True)
+    except Exception as exc:
+        raise ValueError("The .xls workbook could not be read. Save it as .xlsx and upload it again.") from exc
+    try:
+        sheets = []
+        for sh in book.sheets():
+            title = sh.name or "Bill"
+            if re.search(r"(?i)summary|grand|abstract", title):
+                sheets.append((title, []))
+                continue
+            sheets.append((title, [sh.row_values(i)[:40] for i in range(min(sh.nrows, 20001))]))
+        return sheets
+    finally:
+        book.release_resources()
+
+
 def _rows_csv(path: Path) -> list[tuple[str, list[list]]]:
     raw = path.read_bytes()
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
@@ -199,10 +252,12 @@ def read_boq(path: Path, filename: str = "") -> dict:
     ext = Path(filename or path.name).suffix.lower()
     if ext in (".xlsx", ".xlsm"):
         sheets = _rows_xlsx(path)
+    elif ext == ".xls":
+        sheets = _rows_xls(path)
     elif ext == ".csv":
         sheets = _rows_csv(path)
     else:
-        raise ValueError("Upload the BOQ as an Excel .xlsx workbook or a .csv file.")
+        raise ValueError("Upload the BOQ as an Excel workbook (.xlsx or .xls) or a .csv file.")
     report = {"sheets_read": [], "sheets_skipped": [], "total_rows_skipped": 0, "heading_rows_skipped": 0,
               "amount_mismatches": 0, "truncated": False}
     items: list[dict] = []
@@ -219,6 +274,12 @@ def read_boq(path: Path, filename: str = "") -> dict:
 
 
 # ------------------------------------------------------------------ linking items to activities
+# money that is not tied to measured work: never suggested, a person links it on purpose if at all
+NOT_WORK = re.compile(r"(?i)provisional sum|prime cost|\bp\.?\s?c\.? sum|daywork|contingenc|\bescalation")
+LOCATION = {"roof"}        # where the work is, not what it is: counts half when matching
+GENERIC = {"structure", "finishes", "mep"}     # concepts that name a trade rather than a piece of work
+
+
 def _features(text: str) -> set[str]:
     low = " " + _norm(text) + " "
     feats = {c for c, words in CONCEPTS.items() if any(w in low for w in words)}
@@ -230,6 +291,18 @@ def _features(text: str) -> set[str]:
     return feats
 
 
+def _score(f: set, acts, feats: dict, thr: float) -> list[tuple]:
+    """(shared features, shared / smaller set, activity) for every activity close enough to the item."""
+    out = []
+    for a in acts:
+        g = feats[a.id]
+        if f and g and f & g:
+            k = sum(0.5 if c in LOCATION else 1.0 for c in f & g)
+            if k / min(len(f), len(g)) >= thr:
+                out.append((k, k / min(len(f), len(g)), a.id))
+    return out
+
+
 def suggest(items: list[dict], acts) -> int:
     """Suggest activities for items that have none (or whose ids no longer exist). Returns how many got one."""
     ids = {a.id for a in acts}
@@ -239,15 +312,22 @@ def suggest(items: list[dict], acts) -> int:
     for it in items:
         if it["source"] in ("file", "confirmed") and all(i in ids for i in it["activities"]) and it["activities"]:
             continue
-        f = _features(it["desc"])
-        scored = []        # (shared features, shared / smaller set, activity): close enough, most shared first
-        for a in acts:
-            g = feats[a.id]
-            if f and g and f & g:
-                k = len(f & g)
-                if k / min(len(f), len(g)) >= thr:
-                    scored.append((k, k / min(len(f), len(g)), a.id))
-        if scored:
+        if NOT_WORK.search(it["desc"]):
+            it["activities"], it["source"] = [], "none"
+            continue
+        f = _features(f"{it.get('context', '')} {it['desc']}")      # a "Ditto" item carries the item it repeats
+        scored = _score(f, acts, feats, thr)
+        if not scored and it.get("section"):                         # the heading above it, only as a fallback
+            f = f | {c for c in _features(it["section"]) if not c.startswith("w:")}
+            scored = _score(f, acts, feats, thr)        # (shared features, shared / smaller set, activity): close enough, most shared first
+        shared = {i: f & feats[i] for _, _, i in scored}
+        if scored and set().union(*shared.values()) <= GENERIC:
+            # only the trade matches (reinforcement, formwork): spread the item over every activity of that trade
+            trade = set().union(*shared.values())
+            it["activities"] = [a.id for a in acts if feats[a.id] & trade][:20]
+            it["source"] = "suggested"
+            n += 1
+        elif scored:
             top = max(k for k, _, _ in scored)
             best = max(r for k, r, _ in scored if k == top)
             # the same work on several floors scores alike: link it to all of them
@@ -280,6 +360,33 @@ def accept_suggestions(items: list[dict]) -> int:
 
 
 # ------------------------------------------------------------------ budgets and crash costs
+def assumptions(boq: dict | None) -> dict:
+    """The premium and labour-and-plant shares in force for this project, and where each comes from."""
+    cfg = settings()
+    own = (boq or {}).get("assumptions") or {}
+    shares = {str(k): float(v) for k, v in (cfg["labour_plant_share"] or {}).items()}
+    shares.update({str(k): float(v) for k, v in (own.get("labour_plant_share") or {}).items()})
+    return {"acceleration_premium": float(own.get("acceleration_premium", cfg["acceleration_premium"])),
+            "labour_plant_share": shares,
+            "premium_source": "project" if "acceleration_premium" in own else "default",
+            "share_sources": {k: ("project" if k in (own.get("labour_plant_share") or {}) else "default") for k in shares}}
+
+
+def set_assumptions(boq: dict, premium=None, shares: dict | None = None) -> None:
+    """Store the project's own figures (from its contract and rate analysis). None leaves a value as it is;
+    a share of None for a trade goes back to the default."""
+    own = boq.setdefault("assumptions", {})
+    if premium is not None:
+        own["acceleration_premium"] = max(0.0, min(3.0, float(premium)))
+    sh = own.setdefault("labour_plant_share", {})
+    for k, v in (shares or {}).items():
+        k = str(k)[:40]
+        if v is None:
+            sh.pop(k, None)
+        else:
+            sh[k] = max(0.0, min(1.0, float(v)))
+
+
 def used(it: dict) -> bool:
     return it["source"] in ("file", "confirmed") and bool(it["activities"])
 
@@ -295,13 +402,16 @@ def overlay(boq: dict | None) -> dict | None:
         key = (tuple(it["activities"]), it.get("lp_share"))
         g = groups.setdefault(key, {"ids": list(key[0]), "lp_share": key[1], "amount": 0.0})
         g["amount"] += it["amount"]
-    return {"groups": list(groups.values())} if groups else None
+    if not groups:
+        return None
+    a = assumptions(boq)
+    return {"groups": list(groups.values()), "premium": a["acceleration_premium"], "shares": a["labour_plant_share"]}
 
 
-def _lp_share(trade: str, item_share) -> float:
+def _lp_share(trade: str, item_share, shares: dict | None = None) -> float:
     if item_share is not None:
         return float(item_share)
-    table = {str(k).lower(): float(v) for k, v in (settings()["labour_plant_share"] or {}).items()}
+    table = {str(k).lower(): float(v) for k, v in (shares or settings()["labour_plant_share"] or {}).items()}
     return table.get((trade or "").lower(), table.get("default", 0.35))
 
 
@@ -321,7 +431,7 @@ def allocate(ov: dict | None, acts) -> dict[str, dict]:
             amt = g["amount"] * share
             o = out.setdefault(a.id, {"amount": 0.0, "lp": 0.0})
             o["amount"] += amt
-            o["lp"] += amt * _lp_share(a.trade, g.get("lp_share"))
+            o["lp"] += amt * _lp_share(a.trade, g.get("lp_share"), ov.get("shares"))
     return out
 
 
@@ -330,7 +440,7 @@ def apply(acts, ov: dict | None) -> None:
     alloc = allocate(ov, acts)
     if not alloc:
         return
-    prem = float(settings()["acceleration_premium"])
+    prem = float(ov.get("premium", settings()["acceleration_premium"]))
     for a in acts:
         o = alloc.get(a.id)
         if o and o["lp"] > 0 and a.duration > 0:
@@ -369,8 +479,14 @@ def public(boq: dict | None, acts) -> dict:
     suggested = sum(i["amount"] for i in items if i["source"] == "suggested")
     ids = {a.id for a in acts}
     stale = sum(1 for i in items if used(i) and any(x not in ids for x in i["activities"]))
-    alloc = allocate(overlay(boq), acts)
-    prem = float(settings()["acceleration_premium"])
+    ov = overlay(boq)
+    alloc = allocate(ov, acts)
+    asm = assumptions(boq)
+    prem = asm["acceleration_premium"]
+    work = [a for a in acts if a.duration > 0]
+    unpriced = [{"id": a.id, "name": a.name, "trade": a.trade} for a in work if a.id not in alloc]
+    from .schedule_analysis import settings as sa_settings
+    need = float(sa_settings()["min_cost_coverage"])
     per_act = [{"id": a.id, "name": a.name, "trade": a.trade, "duration": a.duration,
                 "amount": round(alloc[a.id]["amount"]), "labour_plant": round(alloc[a.id]["lp"]),
                 "crash_cost_per_day": round(alloc[a.id]["lp"] * prem / a.duration) if a.duration > 0 else 0}
@@ -383,13 +499,22 @@ def public(boq: dict | None, acts) -> dict:
     if boq["report"].get("amount_mismatches"):
         notes.append(f"{boq['report']['amount_mismatches']} items have an amount that differs from quantity x rate "
                      "by more than 1 %; the amount in the file is used.")
+    if work and len(unpriced) / len(work) > 1 - need:
+        notes.append(f"{len(work) - len(unpriced)} of {len(work)} activities carry BOQ money. Progress is weighted by cost "
+                     f"once at least {need:.0%} do; link items to the activities listed under 'Activities without BOQ money'.")
+    if asm["premium_source"] == "default" or "default" in asm["share_sources"].values():
+        notes.append("Crash costs use default assumptions marked VERIFY. Enter the acceleration premium and the "
+                     "labour and plant shares from this contract below.")
     if boq["report"].get("truncated"):
         notes.append(f"Only the first {settings()['max_items']} items were read.")
     return {"loaded": True, "file": boq.get("file"), "uploaded_at": boq.get("uploaded_at"), "report": boq["report"],
             "total": round(sum(i["amount"] for i in items)), "linked": round(linked),
             "linked_pct": round(100 * linked / total, 1), "suggested_pct": round(100 * suggested / total, 1),
             "counts": {s: sum(1 for i in items if i["source"] == s) for s in ("file", "confirmed", "suggested", "none")},
-            "premium": prem, "activities": per_act, "notes": notes,
+            "premium": prem, "activities": per_act, "notes": notes, "assumptions": asm,
+            "trades": sorted({a.trade for a in acts if a.trade}), "unpriced": unpriced,
+            "activity_coverage_pct": round(100 * (len(work) - len(unpriced)) / len(work), 1) if work else 0.0,
+            "cost_basis_needs_pct": round(100 * need),
             "choices": [{"id": a.id, "name": a.name} for a in acts],
             "items": [{k: i[k] for k in ("n", "bill", "no", "desc", "unit", "qty", "rate", "amount", "activities", "source")}
                       for i in items]}

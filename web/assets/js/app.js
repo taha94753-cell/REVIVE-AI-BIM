@@ -531,6 +531,8 @@ function renderBoq() {
   $('#boq-remove').hidden = !on;
   $('#boq-kpis').hidden = $('#boq-items-wrap').hidden = !on;
   $('#boq-acts-wrap').hidden = !on || !b.activities.length;
+  $('#boq-asm-wrap').hidden = !on;
+  $('#boq-unpriced-wrap').hidden = !on || !b.unpriced.length;
   if (!on) {
     $('#boq-status').textContent = S.project ? 'No BOQ yet' : 'Open a project to upload its BOQ';
     $('#boq-notes').innerHTML = '';
@@ -546,6 +548,16 @@ function renderBoq() {
     ['Not linked', String(b.counts.none), 'items, for example provisional sums'],
   ];
   $('#boq-kpis').innerHTML = k.map(([t, v, sub]) => `<div class="kpi"><dt>${esc(t)}</dt><dd>${esc(v)}</dd><small>${esc(sub)}</small></div>`).join('');
+  const asm = b.assumptions, src = v => v === 'project' ? 'this contract' : 'default, VERIFY';
+  $('#boq-prem').value = $('#boq-prem').dataset.was = Math.round(asm.acceleration_premium * 100);
+  $('#boq-prem-src').textContent = `Source: ${src(asm.premium_source)}`;
+  const trades = [...new Set([...b.trades, 'default'])];
+  $('#boq-shares tbody').innerHTML = trades.map(t => {
+    const v = asm.labour_plant_share[t] ?? asm.labour_plant_share.default;
+    return `<tr><td>${t === 'default' ? 'Any other trade' : esc(t)}</td><td class="n"><input type="number" min="0" max="100" step="1" data-trade="${esc(t)}" data-was="${Math.round(v * 100)}" value="${Math.round(v * 100)}" aria-label="Labour and plant share for ${esc(t)}"></td><td>${src(asm.share_sources[t] || 'default')}</td></tr>`;
+  }).join('');
+  $('#boq-unpriced-sum').textContent = `Activities without BOQ money (${b.unpriced.length}; ${fmt.num(b.activity_coverage_pct, 0)}% priced, cost weighting needs ${b.cost_basis_needs_pct}%)`;
+  $('#boq-unpriced').innerHTML = b.unpriced.map(a => `<li><b>${esc(a.id)}</b> ${esc(a.name)}${a.trade ? ` <small class="muted">${esc(a.trade)}</small>` : ''}</li>`).join('');
   $('#boq-acts').innerHTML = b.choices.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   $('#boq-act-table tbody').innerHTML = b.activities.map(a => `<tr><td><b>${esc(a.id)}</b> ${esc(a.name)}</td><td class="n">${fmt.pkr(a.amount)}</td><td class="n">${fmt.pkr(a.labour_plant)}</td><td class="n">${fmt.pkr(a.crash_cost_per_day)}</td></tr>`).join('');
   renderBoqItems();
@@ -588,6 +600,21 @@ async function uploadBoq(input) {
     renderBoq(); afterBoqChanged();
     toast(`${f.name}: ${S.boq.report.items} priced items read. ${S.boq.counts.suggested} links suggested: check them, then accept.`, 'ok');
   } catch (e) { report(e); } finally { close?.(); input.value = ''; }
+}
+
+async function saveBoqAssumptions(e) {
+  e.preventDefault();
+  // only what the person changed becomes "this contract"; an emptied share goes back to the default
+  const shares = Object.fromEntries($$('#boq-shares input[data-trade]').filter(el => el.value !== el.dataset.was)
+    .map(el => [el.dataset.trade, el.value === '' ? null : Number(el.value)]));
+  const prem = $('#boq-prem');
+  const body = { labour_plant_share_pct: shares, ...(prem.value !== prem.dataset.was && prem.value !== '' ? { acceleration_premium_pct: Number(prem.value) } : {}) };
+  if (!Object.keys(shares).length && !('acceleration_premium_pct' in body)) { toast('Nothing changed.'); return; }
+  try {
+    S.boq = await post(`/projects/${S.project.id}/boq/assumptions`, body);
+    renderBoq(); afterBoqChanged();
+    toast('Crash cost assumptions saved for this contract. The recovery plan is re-optimised.', 'ok');
+  } catch (err) { report(err); }
 }
 
 async function removeBoq() {
@@ -1658,6 +1685,7 @@ function wire() {
   $('#boq-accept').addEventListener('click', () => saveBoqLinks({}, true));
   $('#boq-remove').addEventListener('click', removeBoq);
   $('#boq-filter').addEventListener('change', renderBoqItems);
+  $('#boq-asm').addEventListener('submit', saveBoqAssumptions);
   $('#reset-sched').addEventListener('click', () => bimAction('/schedule/reset', 'Back on the demo baseline schedule.'));
   $('#wx-loc').addEventListener('change', () => { S.wxPinned = true; loadWeather(); });
   $('#wx-apply').addEventListener('change', () => { if (S.prediction) runRecovery(); });

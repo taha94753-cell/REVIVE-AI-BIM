@@ -726,7 +726,9 @@ async def _receive_upload(file: UploadFile, kind: str, dest_dir: Path) -> Path:
             raise HTTPException(400, "This is not an MS Project XML file. In MS Project use File > Save As > XML.")
         if kind == "xlsx" and not head.startswith(b"PK\x03\x04"):
             raise HTTPException(400, "This is not an Excel .xlsx workbook. Save the BOQ as .xlsx (or .csv) and upload it again.")
-        if b"\x00" in head and kind not in ("ifc", "xlsx"):
+        if kind == "xls" and not head.startswith(b"\xd0\xcf\x11\xe0"):
+            raise HTTPException(400, "This is not an Excel .xls workbook. Save the BOQ as .xlsx (or .csv) and upload it again.")
+        if b"\x00" in head and kind not in ("ifc", "xlsx", "xls"):
             raise HTTPException(400, "This does not look like a text schedule file.")
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -1145,12 +1147,16 @@ async def project_boq_upload(pid: int, user: User, file: UploadFile = File(...))
     p = own_project(user, pid)
     cid = user["company_id"]
     name = (file.filename or "").lower()
-    if not name.endswith((".xlsx", ".xlsm", ".csv")):
-        raise HTTPException(400, "Upload the priced BOQ as an Excel .xlsx workbook or a .csv file.")
+    if not name.endswith((".xlsx", ".xlsm", ".xls", ".csv")):
+        raise HTTPException(400, "Upload the priced BOQ as an Excel workbook (.xlsx or .xls) or a .csv file.")
     throttle(f"upload:{user['id']}", 20, 600)
-    tmp = await _receive_upload(file, "schedule" if name.endswith(".csv") else "xlsx", workspace_dir(cid, p["id"]))
+    kind = "schedule" if name.endswith(".csv") else "xls" if name.endswith(".xls") else "xlsx"
+    tmp = await _receive_upload(file, kind, workspace_dir(cid, p["id"]))
+    old = projects.schedule_data(cid, p["id"])["boq"]
     try:
         data = await run_in_threadpool(boq.read_boq, tmp, file.filename or "boq")
+        if old and old.get("assumptions"):
+            data["assumptions"] = old["assumptions"]      # the contract's figures outlive a re-issued BOQ
     except Exception as exc:
         msg = str(exc) if isinstance(exc, ValueError) else "the workbook could not be read"
         raise HTTPException(400, f"BOQ rejected: {msg[:300]}") from exc
@@ -1180,6 +1186,27 @@ def project_boq_links(pid: int, req: BoqLinks, user: User):
         raise HTTPException(400, "Bad item number.") from exc
     if req.accept_suggestions:
         boq.accept_suggestions(data["items"])
+    projects.set_schedule_data(cid, p["id"], boq=data)
+    return ok(_boq_public(cid, p))
+
+
+class BoqAssumptions(BaseModel):
+    acceleration_premium_pct: Annotated[float, Field(ge=0, le=300)] | None = None
+    labour_plant_share_pct: Annotated[dict[Annotated[str, Field(max_length=40)],
+                                           Annotated[float, Field(ge=0, le=100)] | None], Field(max_length=60)] = {}
+
+
+@app.post("/api/projects/{pid}/boq/assumptions")
+def project_boq_assumptions(pid: int, req: BoqAssumptions, user: User):
+    """The contract's own acceleration premium and labour-and-plant shares (null for a trade = back to the default)."""
+    from . import boq
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    data = projects.schedule_data(cid, p["id"])["boq"]
+    if not data:
+        raise HTTPException(404, "No BOQ for this project yet.")
+    prem = None if req.acceleration_premium_pct is None else req.acceleration_premium_pct / 100.0
+    boq.set_assumptions(data, prem, {k: (None if v is None else v / 100.0) for k, v in req.labour_plant_share_pct.items()})
     projects.set_schedule_data(cid, p["id"], boq=data)
     return ok(_boq_public(cid, p))
 
