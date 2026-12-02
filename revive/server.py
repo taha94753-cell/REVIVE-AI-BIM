@@ -274,6 +274,7 @@ class RecoveryRequest(BaseModel):
     rework: Annotated[str, Field(max_length=60)] | None = None
     elapsed_pct: Annotated[float, Field(ge=0, le=100)] | None = None
     weather_lost_offsets: Annotated[list[Annotated[int, Field(ge=0, le=31)]], Field(max_length=40)] | None = None
+    overhead_per_day: Annotated[float, Field(ge=0, le=1e10)] | None = None
 
 
 class ExportRequest(RecoveryRequest):
@@ -563,12 +564,17 @@ def team_remove(uid: int, admin: Admin):
 
 
 # ------------------------------------------------------------------ model (signed-in users)
+def _opt_settings() -> dict:
+    from .optimizer import settings
+    return settings()
+
+
 @app.get("/api/schema")
 def schema(user: User):
     cfg = load_config()
     return ok({**public_schema(cfg["gates"], cfg["training"].get("feature_set", "all")), "risk_bands": cfg["risk_bands"],
                "high_risk_threshold_pct": cfg["training"]["high_risk_threshold_pct"],
-               "optimizer": cfg["optimizer"], "app": cfg["app"],
+               "optimizer": {**cfg["optimizer"], "overhead_per_day": _opt_settings()["overhead_per_day"]}, "app": cfg["app"],
                "delay_bands": (cfg.get("delay") or {}).get("bands") or delay.DEFAULT_BANDS})
 
 
@@ -1028,19 +1034,20 @@ def set_progress(pid: int, req: ProgressBody, user: User):
 
 
 # ---- schedule analysis and progress updates (the baseline stays fixed; updates are dated snapshots)
-def _schedule_analysis(cid: int, p: dict) -> dict:
+def _schedule_analysis(cid: int, p: dict, basis: str | None = None) -> dict:
     from . import schedule_analysis
     with projects.scope(p):
         acts = load_schedule()
-        return schedule_analysis.analyse({**p, **projects.schedule_data(cid, p["id"])}, acts)
+        return schedule_analysis.analyse({**p, **projects.schedule_data(cid, p["id"])}, acts, basis)
 
 
 @app.get("/api/projects/{pid}/schedule-analysis")
-def project_schedule_analysis(pid: int, user: User):
+def project_schedule_analysis(pid: int, user: User,
+                              basis: Literal["auto", "cost", "labour", "duration"] | None = None):
     """S-curves, earned value at each update, resources, cash flow and schedule quality. Never uses the ML model."""
     p = own_project(user, pid)
     try:
-        return ok(_schedule_analysis(user["company_id"], p))
+        return ok(_schedule_analysis(user["company_id"], p, basis))
     except ValueError as exc:
         raise HTTPException(400, f"Schedule analysis failed: {exc}") from exc
 

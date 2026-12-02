@@ -8,6 +8,18 @@ up exactly. For the forest production model they are TreeSHAP values
 input; for an XGBoost model TreeSHAP. The panels read the same either way.
 One-hot columns of the same field (e.g. all "project_type=..." columns) are
 summed so a manager sees one line per question, not per encoded column.
+
+Applicability (is this project like the ones the model learned from?)
+  The reference set is the real completed projects the model is scored on. Three checks:
+  * range: a number outside the lowest..highest training value;
+  * rare answers: a category answer given by fewer than `applicability.min_support` training projects,
+    and a project type with fewer than that many training projects (type is not a model input,
+    but the projects it learned from are mostly of a few types);
+  * distance: the mean standardised distance to the k nearest training projects, compared with the
+    same distance for the training projects themselves (leave one out). Beyond the edge percentile it is
+    "at the edge", beyond the outside percentile "outside".
+  The forecast is still shown; the status and reasons travel with it, so nobody reads a confident number
+  for a project the data never covered.
 """
 from __future__ import annotations
 
@@ -20,7 +32,7 @@ import pandas as pd
 from .actions import actions_for
 from .config import load_config, models_dir
 from .data import load_clean
-from .features import column_to_field, display_value, encode_one, gate_fields
+from .features import column_to_field, display_value, encode, encode_one, gate_fields
 from .modeling import contributions, load_model
 from .schema import FIELD_BY_KEY, FIELDS
 
@@ -114,6 +126,76 @@ class Predictor:
                              "shap": round(rest, 2)})
         return {"base_value": round(base, 2), "contributions": contribs}
 
+    # ------------------------------------------------------------------ applicability
+    def _reference(self, gate: str) -> dict | None:
+        cache = self.__dict__.setdefault("_ref", {})
+        if gate in cache:
+            return cache[gate]
+        d = self.dataset
+        if d.empty or "is_hypothetical" not in d:
+            cache[gate] = None
+            return None
+        real = d[(~d["is_hypothetical"].astype(bool)) & (d.get("status", "Completed") == "Completed")]
+        R = encode(real, gate)
+        mu, sd = R.mean(), R.std().replace(0, 1.0).fillna(1.0)
+        Z = ((R - mu) / sd).to_numpy(dtype=float)
+        k = int(_app_cfg()["neighbours"])
+        loo = np.array([_knn(Z[i], np.delete(Z, i, axis=0), k) for i in range(len(Z))])
+        cache[gate] = {"R": R, "mu": mu, "sd": sd, "Z": Z, "loo": loo[np.isfinite(loo)],
+                       "types": real["project_type"].value_counts().to_dict() if "project_type" in real else {},
+                       "n": len(real)}
+        return cache[gate]
+
+    def applicability(self, inputs: dict, gate: str) -> dict | None:
+        ref = self._reference(gate)
+        if ref is None:
+            return None
+        cfg = _app_cfg()
+        X = encode_one(inputs, gate)
+        reasons, edge = [], False
+        for col in X.columns:
+            v = X[col].iloc[0]
+            if v != v:
+                continue
+            key = column_to_field(col)
+            f = FIELD_BY_KEY[key]
+            if f["kind"] == "number":
+                lo, hi = float(ref["R"][col].min()), float(ref["R"][col].max())
+                if v < lo or v > hi:
+                    reasons.append(f"{f['label']} = {display_value(key, inputs)} is outside the training range "
+                                   f"({lo:g} to {hi:g}).")
+            elif "=" in col and v == 1:
+                n = int(ref["R"][col].fillna(0).sum())
+                if n < cfg["min_support"]:
+                    edge = True
+                    reasons.append(f"Only {n} training projects answered {f['label']} = {col.split('=', 1)[1]}.")
+        ptype = inputs.get("project_type")
+        if ptype:
+            n = int(ref["types"].get(ptype, 0))
+            if n < cfg["min_support"]:
+                edge = True
+                reasons.append(f"Only {n} of the {ref['n']} training projects are {ptype}; most are "
+                               f"{max(ref['types'], key=ref['types'].get)}.")
+        z = ((X.iloc[0] - ref["mu"]) / ref["sd"]).to_numpy(dtype=float)
+        dist = _knn(z, ref["Z"], int(cfg["neighbours"]))
+        pct = float((ref["loo"] < dist).mean() * 100) if len(ref["loo"]) and np.isfinite(dist) else None
+        out_of_range = any("outside the training range" in r for r in reasons)
+        if out_of_range or (pct is not None and pct >= cfg["outside_percentile"]):
+            status = "outside"
+        elif edge or (pct is not None and pct >= cfg["edge_percentile"]):
+            status = "edge"
+        else:
+            status = "inside"
+        if pct is not None and pct >= cfg["edge_percentile"]:
+            reasons.append(f"Its answers are further from the nearest training projects than {pct:.0f}% of the "
+                           "training projects are from each other.")
+        note = {"inside": "This project resembles the projects the model learned from.",
+                "edge": "This project is at the edge of what the model learned from: read the forecast with care.",
+                "outside": "This project is outside what the model learned from: treat the forecast as a rough "
+                           "indication and lean on the current delay and schedule analysis instead."}[status]
+        return {"status": status, "note": note, "reasons": reasons[:6],
+                "distance_percentile": None if pct is None else round(pct), "training_projects": ref["n"]}
+
     def predict(self, inputs: dict, gate: str | None = None, source_project_id: str | None = None) -> dict:
         gate = gate or self.choose_gate(inputs)
         g = self.gates[gate]
@@ -163,6 +245,7 @@ class Predictor:
         if fb:
             result["mode_note"] = ("No SPI was given, so this forecast comes from the no-progress-report model. "
                                    "It is less precise than a forecast with SPI, most of all for a contractor it has not seen.")
+        result["applicability"] = self.applicability(inputs, gate)
         result["recovery_recommended"] = bool(result["recovery_triggers"]) or result["band"]["name"] in ("At risk", "Critical")
         result["actions"] = actions_for(result["explanation"])
         if source_project_id and not self.oof.empty:
@@ -221,6 +304,23 @@ class Predictor:
         r = row.iloc[0]
         return {f["key"]: _safe(r.get(f["key"])) if f["kind"] == "number" else
                 (None if pd.isna(r.get(f["key"])) else r.get(f["key"])) for f in FIELDS}
+
+
+def _app_cfg() -> dict:
+    d = {"neighbours": 5, "min_support": 5, "edge_percentile": 90, "outside_percentile": 98}
+    return {**d, **(load_config().get("applicability") or {})}
+
+
+def _knn(z: np.ndarray, Z: np.ndarray, k: int) -> float:
+    """Mean distance to the k nearest rows, over the dimensions both have (missing answers are skipped)."""
+    both = ~np.isnan(Z) & ~np.isnan(z)[None, :]
+    diff = np.where(both, Z - np.nan_to_num(z)[None, :], 0.0)
+    m = both.sum(axis=1)
+    d = np.sqrt((diff ** 2).sum(axis=1) / np.maximum(m, 1))
+    d = d[m > 0]
+    if not len(d):
+        return float("nan")
+    return float(np.sort(d)[:k].mean())
 
 
 def _num(v):

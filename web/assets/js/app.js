@@ -261,6 +261,7 @@ function renderResult() {
       : '<p class="note">No recovery trigger: health score, SPI and CPI are within limits.</p>'}
     ${tr ? `<p class="note">${esc(tr.note)} Out-of-fold forecast: ${fmt.pct(tr.oof_time_overrun_pct, 1)}; recorded overrun: ${fmt.pct(tr.actual_time_overrun_pct, 1)}.</p>` : ''}
     ${p.mode_note ? `<p class="fine">${esc(p.mode_note)}</p>` : ''}
+    ${p.applicability && p.applicability.status !== 'inside' ? `<div class="note warn"><strong>${esc(p.applicability.note)}</strong>${p.applicability.reasons.length ? `<ul>${p.applicability.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}</div>` : ''}
     ${p.missing_inputs.length ? `<p class="fine">${p.missing_inputs.length} answers left blank: ${esc(p.missing_inputs.slice(0, 4).join(', '))}${p.missing_inputs.length > 4 ? ' and others' : ''}.</p>` : ''}`;
 
   // animate from what was on screen to the new forecast
@@ -306,7 +307,7 @@ function recoveryBody() {
   const p = S.prediction, num = id => { const v = $(id).value; return v === '' ? null : Number(v); };
   return { gate: p.gate, spi: S.inputs[p.gate === 'G50' ? 'spi_50' : 'spi_25'], time_overrun_pct: p.time_overrun_pct,
     high_risk_probability: p.high_risk_probability, rework: S.inputs.rework_q1,
-    ld_per_day: num('#ld'), budget_pkr: num('#budget'), deadline_day: num('#deadline'), elapsed_pct: S.elapsedPct ?? null,
+    ld_per_day: num('#ld'), overhead_per_day: num('#overhead'), budget_pkr: num('#budget'), deadline_day: num('#deadline'), elapsed_pct: S.elapsedPct ?? null,
     weather_lost_offsets: $('#wx-apply').checked && S.weather?.available ? S.weather.lost_forecast_offsets : null };
 }
 
@@ -329,7 +330,9 @@ function kpiCells(host, items) {
 
 function renderRecovery() {
   const r = S.recovery, o = r.optimisation;
-  $('#recover-intro').textContent = `A linear programme chooses which activities of the baseline schedule (${r.activities.length} activities, planned ${r.months.planned} months) to accelerate, so every day bought costs less than a day of liquidated damages.`;
+  $('#rec-demo').hidden = !r.schedule?.demo;
+  $('#rec-demo').textContent = r.schedule?.warning || '';
+  $('#recover-intro').textContent = `An optimiser chooses which activities of the baseline schedule (${r.activities.length} activities, planned ${r.months.planned} months) to accelerate or overlap, so every day bought costs less than what a day costs late: liquidated damages past the target plus the site overheads of every day the project runs.`;
   if (o.status !== 'Optimal') {
     $('#rec-summary').textContent = o.message; $('#rec-kpis').innerHTML = ''; return;
   }
@@ -337,17 +340,21 @@ function renderRecovery() {
   $('#rec-summary').textContent = !late
     ? `The forecast finish (month ${fmt.mo(o.forecast_finish_day)}) is within the target (month ${fmt.mo(o.deadline_day)}), so no acceleration is bought.`
     : o.plan.length === 0
-      ? `The forecast finish is ${fmt.num(o.days_late_before)} days late, but every available acceleration costs more per day than the liquidated damages, so the cheapest plan is to accept the delay.`
-      : `The forecast finish is month ${fmt.mo(o.forecast_finish_day)}, ${fmt.num(o.days_late_before)} days after the target. Accelerating ${o.plan.length} activities for ${fmt.pkr(o.crash_cost_pkr)} brings completion forward ${fmt.num(o.days_recovered)} days and cuts liquidated damages from ${fmt.pkr(o.ld_before_pkr)} to ${fmt.pkr(o.ld_after_pkr)}.`;
+      ? `The forecast finish is ${fmt.num(o.days_late_before)} days late, but every available acceleration costs more per day than the liquidated damages and overheads it saves, so the cheapest plan is to accept the delay.`
+      : `The forecast finish is month ${fmt.mo(o.forecast_finish_day)}, ${fmt.num(o.days_late_before)} days after the target. Accelerating ${o.plan.length} activities${o.fast_tracking.length ? ` and overlapping ${o.fast_tracking.length} links` : ''} for ${fmt.pkr(o.recovery_cost_pkr)} brings completion forward ${fmt.num(o.days_recovered)} days, cuts liquidated damages from ${fmt.pkr(o.ld_before_pkr)} to ${fmt.pkr(o.ld_after_pkr)} and saves ${fmt.pkr(o.overheads_saved_pkr)} of site overheads.`;
   if (r.weather) $('#rec-summary').textContent += ` Live weather: ${r.weather.lost_days_ahead} likely lost days in the forecast window add ${r.weather.finish_shift_days} days to the forecast finish${r.weather.affected.length ? ` through ${r.weather.affected.slice(0, 3).map(a => a.name.toLowerCase()).join(', ')}` : ''}.`;
   kpiCells($('#rec-kpis'), [
-    ['Days recovered', o.days_recovered, v => fmt.num(v), 'mark'], ['Recovery cost', o.crash_cost_pkr, fmt.pkr],
-    ['Liquidated damages avoided', o.ld_before_pkr - o.ld_after_pkr, fmt.pkr], ['Net saving', o.net_saving_pkr, fmt.pkr],
+    ['Days recovered', o.days_recovered, v => fmt.num(v), 'mark'], ['Recovery cost', o.recovery_cost_pkr, fmt.pkr],
+    ['Damages and overheads avoided', o.ld_before_pkr - o.ld_after_pkr + o.overheads_saved_pkr, fmt.pkr], ['Net saving', o.net_saving_pkr, fmt.pkr],
   ]);
   C.curve($('#curve'), r.curve, { day: o.recovered_finish_day, total: o.crash_cost_pkr + o.ld_after_pkr });
   $('#plan-table tbody').innerHTML = o.plan.length ? o.plan.map((p, i) => `<tr style="--d:${Math.min(400, i * 40)}ms"><td>${esc(p.name)}${p.on_critical_path ? ' <span class="tag" style="color:var(--chalk-2);border-color:var(--line-strong)">critical</span>' : ''}</td>
       <td class="muted">${esc(p.method)}</td><td class="n">${fmt.num(p.crashed_days, 1)}</td><td class="n">${fmt.pkr(p.cost_pkr)}</td></tr>`).join('')
     : '<tr><td colspan="4" class="muted">No activity is worth accelerating at these rates.</td></tr>';
+  const trades = Object.entries(o.crash_days_by_trade || {});
+  $('#plan-trades').textContent = trades.length ? `Crash days by trade (check the extra crews exist): ${trades.map(([t, d]) => `${t} ${fmt.num(d, 1)}`).join(', ')}.${o.whole_days ? ' Crashing is planned in whole days.' : ''}` : '';
+  $('#ft-wrap').hidden = !o.fast_tracking.length;
+  $('#ft-table tbody').innerHTML = o.fast_tracking.map(f => `<tr><td>${esc(f.from_name)}</td><td>${esc(f.to_name)}</td><td class="n">${fmt.num(f.overlap_days, 1)}</td><td class="n">${fmt.pkr(f.cost_pkr)}</td></tr>`).join('');
   const marks = [
     { day: r.t0_day, label: 'Checkpoint', color: 'var(--chalk)' },
     { day: r.deadline_day, label: 'Target completion', color: 'var(--go)', dash: '5 4' },
@@ -370,7 +377,7 @@ function renderRecovery() {
     }).join('');
   }
   $('#formulation').innerHTML = `<pre>${esc(o.formulation.objective)}\nsubject to\n  ${o.formulation.constraints.map(esc).join('\n  ')}\n\nSolver: ${esc(o.formulation.solver)}</pre>
-    <p class="fine">d = forecast remaining duration (baseline scaled by k = ${r.duration_scale_k} so the schedule finish matches the ML forecast), c = crash cost per day, u = crash limit, LD = liquidated damages per day, D = target completion, t0 = day ${r.t0_day} (checkpoint). Work done by the checkpoint follows Earned Schedule: ES = SPI x t0 = day ${r.earned_schedule_day}.</p>`;
+    <p class="fine">d = forecast remaining duration (baseline scaled by k = ${r.duration_scale_k} so the schedule finish matches the ML forecast), c = crash cost per day, u = crash limit, o = overlap days on a fast-trackable link (finish-to-start, no lag, predecessor not in an excluded trade; at most a share of the predecessor), f = overlap cost per day, LD = liquidated damages per day, OH = site overheads per day, D = target completion, t0 = day ${r.t0_day} (checkpoint). Work done by the checkpoint follows Earned Schedule: ES = SPI x t0 = day ${r.earned_schedule_day}.</p>`;
 }
 
 // ================================================================== twin
@@ -1465,7 +1472,7 @@ async function loadDelay() {
 // ------------------------------------------------------------------ schedule analysis and progress updates
 async function loadSched() {
   try {
-    S.sched = await api(`/projects/${S.project.id}/schedule-analysis`);
+    S.sched = await api(`/projects/${S.project.id}/schedule-analysis?basis=${$('#sched-basis-pick').value}`);
     renderSched();
   } catch (e) { $('#sched').hidden = true; report(e); }
 }
@@ -1475,7 +1482,7 @@ function renderSched() {
   if (!a) return;
   $('#sched').hidden = false;
   const st = a.status, cost = a.basis === 'cost', q = a.quality;
-  $('#sched-basis').textContent = `${q.activities} activities, ${fmt.num(a.planned_days)} planned days. Work is weighted by ${cost ? `${a.cost_source === 'boq' ? 'BOQ amounts linked to the activities' : 'budget cost'} (${fmt.pkr(a.bac)} in total)` : 'activity duration'}. This analysis does not use the machine-learning model.`;
+  $('#sched-basis').textContent = `${q.activities} activities, ${fmt.num(a.planned_days)} planned days. Work is weighted by ${cost ? `${a.cost_source === 'boq' ? 'BOQ amounts linked to the activities' : 'budget cost'} (${fmt.pkr(a.bac)} in total)` : a.basis === 'labour' ? `labour hours (${fmt.num(a.labour_hours)} in total)` : 'activity duration'}. This analysis does not use the machine-learning model.`;
   $('#sched-notes').innerHTML = a.notes.map(n => `<p class="note warn">${esc(n)}</p>`).join('');
   const k = [];
   if (st) {
@@ -1715,6 +1722,7 @@ function wire() {
   $('#boq-accept').addEventListener('click', () => saveBoqLinks({}, true));
   $('#boq-remove').addEventListener('click', removeBoq);
   $('#boq-filter').addEventListener('change', renderBoqItems);
+  $('#sched-basis-pick').addEventListener('change', () => { if (S.project) loadSched(); });
   $('#boq-asm').addEventListener('submit', saveBoqAssumptions);
   $('#boq-template').addEventListener('click', downloadBoqTemplate);
   $('#boq-meas-form').addEventListener('submit', submitMeasurement);
@@ -1773,6 +1781,7 @@ async function init() {
   $('#ws-company').textContent = me.user.company_name;
   $('#foot-company').textContent = `Workspace: ${me.user.company_name}`;
   $('#ld').value = schema.optimizer.default_ld_per_day_pkr;
+  $('#overhead').value = schema.optimizer.overhead_per_day;
   $('#status').textContent = 'Connected';
   buildForm();
   renderClusterIdle();

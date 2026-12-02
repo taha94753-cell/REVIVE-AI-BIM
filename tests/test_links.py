@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from revive.optimizer import _solve, optimise
+from revive.optimizer import _solve, network_after, optimise
 from revive.schedule_analysis import quality
 from revive.schedule_import import _xer_full
 from revive.scheduling import Activity, cpm, forecast, load_schedule, parse_preds, write_schedule_csv
@@ -82,10 +82,11 @@ def test_lp_and_monte_carlo_use_the_same_network():
     plan = optimise(acts, fc, ld_per_day=1e6, deadline=14)
     assert plan["status"] == "Optimal" and plan["recovered_finish_day"] < plan["forecast_finish_day"]
     # the LP's own finish T equals CPM on the crashed durations: both read the links the same way
-    status, crash, prob = _solve(acts, fc, 14, 1e6)
+    status, crash, prob, extra = _solve(acts, fc, 14, 1e6, integer=False)
     crashed = {i: fc["forecast_durations"][i] - crash[i] for i in fc["active"]}
     lp_finish = prob.variablesDict()["T"].value()
-    assert lp_finish == pytest.approx(cpm(acts, crashed, t0=fc["t0"], active=set(fc["active"]))["finish"], abs=1e-4)
+    after = network_after(acts, extra["overlaps"])          # fast-tracked links become leads
+    assert lp_finish == pytest.approx(cpm(after, crashed, t0=fc["t0"], active=set(fc["active"]))["finish"], abs=1e-4)
     order = acts
     idx = {a.id: j for j, a in enumerate(order)}
     links = {a.id: [(p, *a.link(p)) for p in a.preds] for a in order}

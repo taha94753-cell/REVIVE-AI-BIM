@@ -56,14 +56,25 @@ def _r(v, n=2):
 
 
 # ------------------------------------------------------------------ weights and curves
-def weights(acts, loading: dict | None) -> tuple[dict, str, float]:
-    """Weight of each activity in the progress measure: budget cost when the schedule is cost-loaded, else duration."""
+BASES = ("auto", "cost", "labour", "duration")
+
+
+def weights(acts, loading: dict | None, basis: str = "auto") -> tuple[dict, str, float]:
+    """Weight of each activity in the progress measure. auto: budget cost when the schedule (or a linked BOQ)
+    is cost-loaded, else duration. labour: the labour units (man-hours) the schedule file assigns. A basis the
+    data cannot support falls back to duration, and the basis returned says which one was used."""
     la = (loading or {}).get("activities") or {}
-    budget = {a.id: max(0.0, float((la.get(a.id) or {}).get("budget") or 0)) for a in acts}
     work = [a for a in acts if a.duration > 0]
-    total = sum(budget.values())
-    if total > 0 and work and sum(budget[a.id] > 0 for a in work) / len(work) >= settings()["min_cost_coverage"]:
-        return budget, "cost", total
+    enough = lambda w: work and sum(w[a.id] > 0 for a in work) / len(work) >= settings()["min_cost_coverage"]
+    if basis in ("auto", "cost"):
+        budget = {a.id: max(0.0, float((la.get(a.id) or {}).get("budget") or 0)) for a in acts}
+        if sum(budget.values()) > 0 and enough(budget):
+            return budget, "cost", sum(budget.values())
+    if basis == "labour":
+        hours = {a.id: sum(max(0.0, float(r.get("units") or 0)) for r in (la.get(a.id) or {}).get("resources") or []
+                           if r.get("type") == "labour") for a in acts}
+        if sum(hours.values()) > 0 and enough(hours):
+            return hours, "labour", sum(hours.values())
     dur = {a.id: max(a.duration, 0.0) for a in acts}
     return dur, "duration", sum(dur.values())
 
@@ -119,7 +130,9 @@ def status(acts, base, w, basis: str, bac: float, pct: dict, actual: dict, elaps
            "spi_t": _r(es / at, 3) if at > 0 else None, "cpi": None, "cpi_reason": None,
            "reported": sum(v is not None for v in (pct.get(a.id) for a in acts))}
     ac = sum(float(v or 0) for v in actual.values())
-    if basis != "cost":
+    if basis == "labour":
+        out["cpi_reason"] = "Progress is weighted by labour hours here; CPI is measured with progress weighted by cost."
+    elif basis != "cost":
         out["cpi_reason"] = ("The schedule is not cost-loaded (fewer than half of its activities carry a budget), "
                              "so earned value in money and CPI cannot be measured from it.")
     elif ac <= 0:
@@ -312,14 +325,15 @@ def progress_from(snap: dict) -> dict | None:
 
 
 # ------------------------------------------------------------------ the whole analysis
-def analyse(project: dict, acts) -> dict:
-    """Call inside projects.scope(project) with its schedule already loaded."""
+def analyse(project: dict, acts, basis: str | None = None) -> dict:
+    """Call inside projects.scope(project) with its schedule already loaded. basis: auto, cost, labour or duration."""
     cfg = settings()
+    asked = basis if basis in BASES else cfg.get("progress_basis", "auto")
     base = cpm(acts)
     planned = float(base["finish"])
     from .boq import merge_loading, overlay
     loading, from_boq = merge_loading(project.get("loading"), overlay(project.get("boq")), acts, cfg["min_cost_coverage"])
-    w, basis, bac = weights(acts, loading)
+    w, basis, bac = weights(acts, loading, asked)
     from_boq = from_boq and basis == "cost"
     det, inputs = project.get("details") or {}, project.get("inputs") or {}
     months = float(det.get("planned_months") or inputs.get("planned_months") or 0) or None
@@ -344,7 +358,10 @@ def analyse(project: dict, acts) -> dict:
                 if latest.get("measured"):        # measured value of work done, as a share of the BOQ
                     suggested["inputs"][f"cert_{k}"] = _r(_clamp(latest["measured"]["value_pct"], 0, 100), 1)
     notes = []
-    if basis == "duration":
+    if asked in ("cost", "labour") and basis != asked:
+        notes.append(f"Progress cannot be weighted by {asked}: fewer than {cfg['min_cost_coverage']:.0%} of the activities "
+                     f"carry {'a budget' if asked == 'cost' else 'labour hours'} in the schedule file. Duration is used.")
+    elif basis == "duration":
         notes.append("Progress is weighted by activity duration because the schedule is not cost-loaded. "
                      "Upload a cost-loaded P6 or MS Project file, or a priced BOQ linked to the activities "
                      "(Recovery sheet), to get earned value in money, CPI and cash flow.")
@@ -358,8 +375,8 @@ def analyse(project: dict, acts) -> dict:
                      f"{c['removed']} removed, {c['retimed']} re-timed, {c['relinked']} re-linked. Progress is measured "
                      "against the baseline; if the programme was formally revised, upload it as a new baseline.")
     return {
-        "basis": basis, "cost_source": ("boq" if from_boq else "schedule") if basis == "cost" else None,
-        "bac": _r(bac, 0) if basis == "cost" else None, "planned_days": _r(planned, 1),
+        "basis": basis, "basis_asked": asked, "cost_source": ("boq" if from_boq else "schedule") if basis == "cost" else None,
+        "bac": _r(bac, 0) if basis == "cost" else None, "labour_hours": _r(bac, 0) if basis == "labour" else None, "planned_days": _r(planned, 1),
         "period_unit": unit, "periods": len(edges) - 1,
         "curve": {"t_pct": [_r(100 * t / span, 2) for t in ts],
                   "early_pct": [_r(100 * _share(acts, w, base["es"], t), 2) for t in ts],

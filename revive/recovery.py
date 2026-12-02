@@ -27,7 +27,7 @@ def project_risk(prob: float, overrun: float) -> float:
 def run_recovery(gate: str, spi, time_overrun_pct: float, high_risk_probability: float = 0.5,
                  ld_per_day=None, budget_pkr=None, deadline_day=None, rework: str | None = None,
                  with_curve: bool = True, elapsed_pct: float | None = None, simulate_risk: bool = True,
-                 weather_lost_offsets: list[int] | None = None) -> dict:
+                 weather_lost_offsets: list[int] | None = None, overhead_per_day=None) -> dict:
     cfg = load_config()
     acts = load_schedule()
     frac = cfg["gates"][gate]["elapsed_fraction"] if elapsed_pct in (None, "") else max(0.01, min(0.95, float(elapsed_pct) / 100))
@@ -36,9 +36,10 @@ def run_recovery(gate: str, spi, time_overrun_pct: float, high_risk_probability:
     ld = cfg["optimizer"]["default_ld_per_day_pkr"] if ld_per_day in (None, "") else float(ld_per_day)
     budget = float(budget_pkr) if budget_pkr not in (None, "", 0) else None
     deadline = fc["planned_finish"] if deadline_day in (None, "") else float(deadline_day)
-    opt = optimise(acts, fc, ld, budget, deadline)
+    oh = None if overhead_per_day in (None, "") else float(overhead_per_day)
+    opt = optimise(acts, fc, ld, budget, deadline, oh)
     ok = opt.get("status") == "Optimal"
-    curve = time_cost_curve(acts, fc, ld, deadline) if ok and with_curve else []
+    curve = time_cost_curve(acts, fc, ld, deadline, overhead_per_day=oh) if ok and with_curve else []
 
     spi_u, t0, tau = fc["spi_used"], fc["t0"], cfg["optimizer"]["criticality_tau_days"]
     proj = project_risk(float(high_risk_probability), float(time_overrun_pct))
@@ -76,13 +77,13 @@ def run_recovery(gate: str, spi, time_overrun_pct: float, high_risk_probability:
         quantities = bim.quantities(acts) if bim else None
     except Exception:  # the recovery never depends on the BIM model
         quantities = None
-    opt_public = {k: v for k, v in opt.items() if k not in ("recovered", "crash_days")}
+    opt_public = {k: v for k, v in opt.items() if k not in ("recovered", "crash_days", "overlaps", "network_after")}
     sim = None
     if ok and simulate_risk:
         from .inference import get_predictor
         from .simulation import simulate
         residuals = get_predictor().gates[gate]["meta"].get("time_residuals")
-        sim = simulate(acts, fc, crash, deadline, float(time_overrun_pct), residuals)
+        sim = simulate(acts, fc, crash, deadline, float(time_overrun_pct), residuals, after_acts=opt.get("network_after"))
     return {
         "gate": gate, "t0_day": round(t0, 1), "earned_schedule_day": round(fc["earned_schedule"], 1),
         "spi_used": spi_u, "duration_scale_k": round(fc["k"], 3),
@@ -94,7 +95,17 @@ def run_recovery(gate: str, spi, time_overrun_pct: float, high_risk_probability:
         "activities": rows, "optimisation": opt_public, "curve": curve, "simulation": sim,
         "elapsed_pct": round(frac * 100, 1), "weather": weather, "bim_connected": quantities is not None,
         "sustainability": impact(opt, quantities, rework), "bim_quantities": quantities,
+        "schedule": schedule_source(),
     }
+
+
+def schedule_source() -> dict:
+    """Whether this plan ran on the project's own baseline or on the demo programme (never silently)."""
+    from .config import active_file, path
+    demo = active_file("schedule").resolve() == path(load_config()["bim"]["schedule_file"]).resolve()
+    return {"demo": demo,
+            "warning": ("This plan runs on the demo schedule, not this project's programme. Upload the baseline "
+                        "(P6, MS Project or CSV) before acting on any date, activity or cost below.") if demo else None}
 
 
 def apply_weather(acts, fc: dict, offsets: list[int]) -> dict:

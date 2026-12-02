@@ -73,7 +73,8 @@ def criticality(order, active, preds, t0, dur: np.ndarray, idx: dict) -> np.ndar
 
 
 def simulate(acts: list[Activity], fc: dict, crash_days: dict, deadline: float, overrun_pct: float,
-             residuals: list[float] | None = None) -> dict:
+             residuals: list[float] | None = None, after_acts: list[Activity] | None = None) -> dict:
+    """after_acts: the programme with the recovery plan's fast-tracking (overlaps as leads), if any."""
     cfg = load_config()["simulation"]
     n, rng = int(cfg["samples"]), np.random.default_rng(int(cfg["seed"]))
     lo, mode, hi = cfg["activity_spread"]
@@ -106,7 +107,13 @@ def simulate(acts: list[Activity], fc: dict, crash_days: dict, deadline: float, 
     drivers = [{"id": order[j].id, "name": order[j].name, "criticality": round(float(crit[j]), 3),
                 "crash_days": round(float(crash_days.get(order[j].id, 0.0)), 1)}
                for j in ranked if crit[j] >= 0.05][:10]
-    after = _finish(order, active, preds, t0, dur_rec, idx)
+    if after_acts is not None:
+        by = {a.id: a for a in after_acts}
+        preds_after = {a.id: [(p, by[a.id].link(p)[0], effective_lag(*by[a.id].link(p), done.get(p, 0.0)))
+                              for p in a.preds] for a in order}
+    else:
+        preds_after = preds
+    after = _finish(order, active, preds_after, t0, dur_rec, idx)
     m_lo = min(before.min(), after.min(), deadline) / DAYS_PER_MONTH
     m_hi = max(np.percentile(before, 99), deadline) / DAYS_PER_MONTH
     edges = np.linspace(np.floor(m_lo), np.ceil(m_hi), 41)

@@ -143,7 +143,8 @@
       <details class="formulation"><summary>How the current delay is measured</summary><div id="dl-method"></div></details>
     </div>
     <div id="sched" hidden>
-      <div class="sched-head"><h3>Schedule analysis</h3><p class="muted" id="sched-basis"></p></div>
+      <div class="sched-head"><h3>Schedule analysis</h3><p class="muted" id="sched-basis"></p>
+        <label class="sched-basis-pick">Weight progress by<select id="sched-basis-pick"><option value="auto">Cost when available, else duration</option><option value="cost">Cost</option><option value="labour">Labour hours</option><option value="duration">Duration</option></select></label></div>
       <div class="dl-notes" id="sched-notes"></div>
       <dl class="dl-kpis" id="sched-kpis"></dl>
       <div class="dl-grid">
@@ -408,10 +409,12 @@
     </div>
     <form class="controls" id="rec-form">
       <label>Liquidated damages per day (PKR)<input type="number" id="ld" min="0" step="10000"></label>
+      <label>Site overheads per day (PKR)<input type="number" id="overhead" min="0" step="10000" data-tip="Time-related site costs of every day the project runs (staff, plant hire, site office). Each day finished earlier saves them."></label>
       <label>Recovery budget cap (PKR, optional)<input type="number" id="budget" min="0" step="100000" placeholder="No cap"></label>
       <label>Target completion day (optional)<input type="number" id="deadline" min="1" step="1" placeholder="Contract completion"></label>
       <button class="btn mark" type="submit">Optimise recovery</button>
     </form>
+    <div class="note warn" id="rec-demo" hidden></div>
     <p class="lede" id="rec-summary"></p>
     <dl class="kpis" id="rec-kpis"></dl>
     <div class="sim" id="sim" hidden>
@@ -424,8 +427,12 @@
       </div>
     </div>
     <div class="rec-grid reveal">
-      <div><h3>Cost of finishing earlier</h3><p class="fine">Each point is the cheapest way to finish on that day, solved as its own LP. The optimum balances crash cost against liquidated damages.</p><div id="curve" class="chart"></div></div>
-      <div><h3>Activities to accelerate</h3><div class="table-wrap"><table class="grid" id="plan-table"><thead><tr><th>Activity</th><th>How</th><th class="n">Days</th><th class="n">Cost</th></tr></thead><tbody></tbody></table></div></div>
+      <div><h3>Cost of finishing earlier</h3><p class="fine">Each point is the cheapest way to finish on that day (crashing and overlaps), solved as its own LP. The plan also counts the site overheads of every day the project runs; they are not drawn here.</p><div id="curve" class="chart"></div></div>
+      <div><h3>Activities to accelerate</h3><div class="table-wrap"><table class="grid" id="plan-table"><thead><tr><th>Activity</th><th>How</th><th class="n">Days</th><th class="n">Cost</th></tr></thead><tbody></tbody></table></div>
+        <p class="fine" id="plan-trades"></p>
+        <div id="ft-wrap" hidden><h3 class="gap">Work to overlap (fast-tracking)</h3>
+          <p class="fine">Each successor starts before its predecessor finishes, by the days shown. The cost prices rework and coordination risk; check every overlap with the site team before you commit to it.</p>
+          <div class="table-wrap"><table class="grid" id="ft-table"><thead><tr><th>Predecessor</th><th>Successor starts early</th><th class="n">Days</th><th class="n">Cost</th></tr></thead><tbody></tbody></table></div></div></div>
     </div>
     <h3 class="gap">Schedule: baseline, forecast and recovered</h3>
     <div id="gantt" class="chart wide"></div>
