@@ -1460,13 +1460,146 @@ function refreshDelay() {
 }
 
 async function loadDelay() {
-  if (!S.project) { $('#sched').hidden = true; renderNoProject('delay'); return; }
+  if (!S.project) { $('#sched').hidden = true; $('#regs').hidden = true; $('#audit').hidden = true; renderNoProject('delay'); return; }
   if (S.tab !== 'delay' && !S.booted) return;
   loadSched();
+  loadRegs();
   try {
     S.delay = await api(`/projects/${S.project.id}/delay`);
     if (S.tab === 'delay') renderDelay();
   } catch (e) { report(e); }
+}
+
+// ------------------------------------------------------------------ changes and claims (variations, delay events) and history
+const STATUS_LABEL = { proposed: 'Proposed', submitted: 'Submitted', approved: 'Approved', rejected: 'Rejected' };
+const RESP_LABEL = { employer: 'Employer', contractor: 'Contractor', neutral: 'Neutral' };
+const ids = v => (v || '').split(/[;,\s]+/).map(x => x.trim()).filter(Boolean);
+
+async function loadRegs() {
+  if (!S.project) { $('#regs').hidden = true; $('#audit').hidden = true; return; }
+  try {
+    S.regs = await api(`/projects/${S.project.id}/registers`);
+    renderRegs();
+    loadAudit();
+  } catch (e) { $('#regs').hidden = true; report(e); }
+}
+
+async function loadAudit() {
+  try {
+    const a = await api(`/projects/${S.project.id}/audit`);
+    $('#audit').hidden = false;
+    $('#audit-table tbody').innerHTML = a.entries.length ? a.entries.map(e => `<tr><td>${esc(e.at.replace('T', ' ').slice(0, 16))}</td><td>${esc(e.user_name)}</td><td>${esc(e.action)}</td><td class="muted">${esc(e.detail || '')}</td></tr>`).join('')
+      : '<tr><td colspan="4" class="muted">Nothing recorded yet.</td></tr>';
+  } catch (e) { report(e); }
+}
+
+function renderRegs() {
+  const r = S.regs, s = r.summary, t = r.impact;
+  $('#regs').hidden = false;
+  $('#reg-acts').innerHTML = r.activities.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+  $('#ev-vo').innerHTML = '<option value="">None</option>' + r.variations.map(v => `<option value="${v.id}">${esc(v.number)} ${esc(v.title)}</option>`).join('');
+  const k = [
+    ['Approved variations', fmt.pkr(s.approved_value_pkr), s.approved_pct_of_boq != null ? `${fmt.num(s.approved_pct_of_boq, 1)}% of the BOQ` : `${s.by_status.approved} approved`],
+    ['Pending', fmt.pkr(s.pending_value_pkr), `${s.by_status.proposed + s.by_status.submitted} proposed or submitted`],
+    ['Time granted', `${fmt.num(r.extension_days)} days`, 'moves the recovery target'],
+  ];
+  if (t.available && r.events.length) k.push(['Events move completion', `${fmt.num(t.impact_all_days, 1)} days`, `indicative extension ${fmt.num(t.eot_indicative_days, 1)} days`]);
+  $('#reg-kpis').innerHTML = k.map(([a, v, sub]) => `<div class="kpi"><dt>${esc(a)}</dt><dd>${esc(v)}</dd><small>${esc(sub)}</small></div>`).join('');
+  $('#reg-notes').innerHTML = (t.available ? t.notes : (r.events.length ? [t.reason] : [])).map(n => `<p class="note warn">${esc(n)}</p>`).join('');
+  $('#vo-table tbody').innerHTML = r.variations.length ? r.variations.map(v => `<tr><td><b>${esc(v.number)}</b> ${esc(v.title)}${v.activities.length ? `<br><small class="muted">${esc(v.activities.join(', '))}</small>` : ''}</td>
+    <td><span class="tag${v.status === 'approved' ? '' : ' demo'}">${STATUS_LABEL[v.status]}</span></td><td class="n">${fmt.pkr(v.value_pkr)}</td>
+    <td class="n">${fmt.num(v.days_granted)} / ${fmt.num(v.days_claimed)}</td>
+    <td class="n"><button type="button" class="btn ghost sm" data-vo-edit="${v.id}">Edit</button><button type="button" class="btn ghost sm" data-vo-del="${v.id}" aria-label="Delete ${esc(v.number)}">Delete</button></td></tr>`).join('')
+    : '<tr><td colspan="5" class="muted">No variations recorded. Days are shown as granted / claimed.</td></tr>';
+  $('#vo-over').innerHTML = s.over_measured_uncovered.length ? `<p class="note warn">Measured beyond the BOQ quantity with no approved variation covering it: ${s.over_measured_uncovered.slice(0, 8).map(i => `${esc(i.no || '#' + i.n)} ${esc(i.desc.slice(0, 40))}`).join('; ')}. Extra work without a variation is the usual start of a cost dispute.</p>` : '';
+  const imp = Object.fromEntries((t.events || []).map(e => [e.id, e]));
+  $('#ev-table tbody').innerHTML = r.events.length ? r.events.map(e => {
+    const x = imp[e.id] || {};
+    const note = x.activity_complete ? 'activity already complete' : x.absorbed_days > 0 ? `${fmt.num(x.absorbed_days, 1)} d absorbed by float` : '';
+    return `<tr><td><b>${esc(e.title)}</b><br><small class="muted">${esc(e.activity)}, ${e.kind === 'hold' ? 'holds the start' : 'prolongs'}, ${RESP_LABEL[e.responsibility]}${e.days_granted ? `, ${fmt.num(e.days_granted)} d granted` : ''}</small></td>
+      <td class="n">${fmt.num(e.days)}</td><td class="n">${x.impact_days != null ? `${fmt.num(x.impact_days, 1)} d` : 'n/a'}${note ? `<br><small class="muted">${esc(note)}</small>` : ''}</td>
+      <td>${esc(e.notice_due)}</td>
+      <td class="n"><button type="button" class="btn ghost sm" data-ev-edit="${e.id}">Edit</button><button type="button" class="btn ghost sm" data-ev-del="${e.id}" aria-label="Delete ${esc(e.title)}">Delete</button></td></tr>`;
+  }).join('') : '<tr><td colspan="5" class="muted">No delay events recorded.</td></tr>';
+  $('#ev-summary').textContent = t.available && r.events.length
+    ? `From the status of ${t.status_date || 'the latest reading'}: completion moves from day ${fmt.num(t.unimpacted_finish_day)} to day ${fmt.num(t.impacted_finish_day)}${t.impacted_finish_date ? ` (${t.impacted_finish_date})` : ''}. Employer's events alone: ${fmt.num(t.compensable_indicative_days, 1)} days; with neutral events: ${fmt.num(t.eot_indicative_days, 1)} days; the contractor's own: ${fmt.num(t.contractor_days, 1)} days. Notices are due ${r.notice_days} days after each event.`
+    : '';
+  $('#ev-method').innerHTML = `<p>${esc(t.method || '')}</p><ul class="plain"><li><b>Prolongs</b>: the activity's remaining work grows by the delay. <b>Holds its start</b>: the activity cannot start before the event date plus the delay.</li><li><b>Float</b> absorbs part of a delay, so an event off the critical path may not move completion at all.</li><li><b>Indicative extension</b>: the employer's and neutral events together. Concurrent contractor delay is not deducted; that depends on the contract.</li></ul>`;
+  $$('#vo-table [data-vo-edit]').forEach(b => b.addEventListener('click', () => openVo(r.variations.find(v => v.id === Number(b.dataset.voEdit)))));
+  $$('#vo-table [data-vo-del]').forEach(b => b.addEventListener('click', () => regDelete('variations', b.dataset.voDel, 'this variation')));
+  $$('#ev-table [data-ev-edit]').forEach(b => b.addEventListener('click', () => openEv(r.events.find(e => e.id === Number(b.dataset.evEdit)))));
+  $$('#ev-table [data-ev-del]').forEach(b => b.addEventListener('click', () => regDelete('delay-events', b.dataset.evDel, 'this delay event')));
+}
+
+function itemNos(ns) {
+  const by = Object.fromEntries((S.regs.boq_items || []).map(i => [i.n, i.no]));
+  return ns.map(n => by[n] || `#${n}`).join('; ');
+}
+
+function openVo(v = null) {
+  $('#vo-form').hidden = false;
+  $('#vo-id').value = v?.id ?? '';
+  $('#vo-title').value = v?.title ?? ''; $('#vo-number').value = v?.number ?? '';
+  $('#vo-status').value = v?.status ?? 'proposed'; $('#vo-date').value = v?.date ?? '';
+  $('#vo-value').value = v?.value_pkr ?? ''; $('#vo-claimed').value = v?.days_claimed ?? ''; $('#vo-granted').value = v?.days_granted ?? '';
+  $('#vo-acts').value = (v?.activities || []).join('; '); $('#vo-items').value = itemNos(v?.boq_items || []);
+  $('#vo-ref').value = v?.reference ?? ''; $('#vo-note').value = v?.note ?? '';
+  $('#vo-title').focus();
+}
+
+function openEv(e = null) {
+  $('#ev-form').hidden = false;
+  $('#ev-id').value = e?.id ?? '';
+  $('#ev-title').value = e?.title ?? ''; $('#ev-activity').value = e?.activity ?? '';
+  $('#ev-kind').value = e?.kind ?? 'prolong'; $('#ev-days').value = e?.days ?? '';
+  $('#ev-date').value = e?.date ?? ''; $('#ev-resp').value = e?.responsibility ?? 'employer';
+  $('#ev-granted').value = e?.days_granted ?? ''; $('#ev-vo').value = e?.variation ?? ''; $('#ev-note').value = e?.note ?? '';
+  $('#ev-title').focus();
+}
+
+async function saveVo(ev) {
+  ev.preventDefault();
+  const num = id => $(id).value === '' ? null : Number($(id).value);
+  const byNo = {};
+  (S.regs.boq_items || []).forEach(i => { if (i.no && !(i.no in byNo)) byNo[i.no] = i.n; });
+  const items = ids($('#vo-items').value).map(x => x.startsWith('#') ? Number(x.slice(1)) : byNo[x]).filter(x => x != null);
+  const body = { title: $('#vo-title').value, number: $('#vo-number').value || null, status: $('#vo-status').value,
+    date: $('#vo-date').value || null, value_pkr: num('#vo-value') ?? 0, days_claimed: num('#vo-claimed') ?? 0,
+    days_granted: num('#vo-granted') ?? 0, activities: ids($('#vo-acts').value), boq_items: items,
+    reference: $('#vo-ref').value, note: $('#vo-note').value };
+  const id = $('#vo-id').value;
+  try {
+    S.regs = await api(`/projects/${S.project.id}/variations${id ? `/${id}` : ''}`, { method: id ? 'PATCH' : 'POST', body: JSON.stringify(body) });
+    $('#vo-form').hidden = true; $('#vo-form').reset();
+    renderRegs(); afterRegsChanged();
+    toast('Variation saved.', 'ok');
+  } catch (e) { report(e); }
+}
+
+async function saveEv(ev) {
+  ev.preventDefault();
+  const body = { title: $('#ev-title').value, activity: $('#ev-activity').value.trim(), kind: $('#ev-kind').value,
+    days: Number($('#ev-days').value), date: $('#ev-date').value || null, responsibility: $('#ev-resp').value,
+    days_granted: $('#ev-granted').value === '' ? 0 : Number($('#ev-granted').value),
+    variation: $('#ev-vo').value === '' ? null : Number($('#ev-vo').value), note: $('#ev-note').value };
+  const id = $('#ev-id').value;
+  try {
+    S.regs = await api(`/projects/${S.project.id}/delay-events${id ? `/${id}` : ''}`, { method: id ? 'PATCH' : 'POST', body: JSON.stringify(body) });
+    $('#ev-form').hidden = true; $('#ev-form').reset();
+    renderRegs(); afterRegsChanged();
+    toast('Delay event saved. Its impact on completion is worked out from the latest progress.', 'ok');
+  } catch (e) { report(e); }
+}
+
+async function regDelete(kind, id, what) {
+  if (!confirm(`Delete ${what}? The project history keeps a record that it existed.`)) return;
+  try { S.regs = await del(`/projects/${S.project.id}/${kind}/${id}`); renderRegs(); afterRegsChanged(); } catch (e) { report(e); }
+}
+
+function afterRegsChanged() {
+  loadAudit();
+  if (S.prediction) runRecovery();
+  loadSched();
 }
 
 // ------------------------------------------------------------------ schedule analysis and progress updates
@@ -1724,6 +1857,12 @@ function wire() {
   $('#boq-filter').addEventListener('change', renderBoqItems);
   $('#sched-basis-pick').addEventListener('change', () => { if (S.project) loadSched(); });
   $('#boq-asm').addEventListener('submit', saveBoqAssumptions);
+  $('#vo-new').addEventListener('click', () => openVo());
+  $('#vo-cancel').addEventListener('click', () => { $('#vo-form').hidden = true; });
+  $('#vo-form').addEventListener('submit', saveVo);
+  $('#ev-new').addEventListener('click', () => openEv());
+  $('#ev-cancel').addEventListener('click', () => { $('#ev-form').hidden = true; });
+  $('#ev-form').addEventListener('submit', saveEv);
   $('#boq-template').addEventListener('click', downloadBoqTemplate);
   $('#boq-meas-form').addEventListener('submit', submitMeasurement);
   $('#reset-sched').addEventListener('click', () => bimAction('/schedule/reset', 'Back on the demo baseline schedule.'));

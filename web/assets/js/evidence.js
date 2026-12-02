@@ -51,7 +51,35 @@ function stack(totals, labels) {
     <ul class="legend">${keys.map(k => `<li><i style="background:${CAT[k]}"></i>${esc(labels[k])}: <b>${num(totals[k], 1)} days</b></li>`).join('')}</ul>`;
 }
 
+/** Delay events with their time impact, and the variations register (sections numbered by sec()). */
+function claims(c, sec) {
+  if (!c) return '';
+  const RESP = { employer: 'Employer', contractor: 'Contractor', neutral: 'Neutral' };
+  const t = c.impact || {}, imp = Object.fromEntries((t.events || []).map(e => [e.id, e]));
+  let out = '';
+  if ((c.events || []).length) {
+    out += `<section><h2>${sec()}. Delay events and their time impact</h2>
+    <p>${t.available ? `Inserted one at a time into the update of ${esc(t.status_date || 'the latest status date')}, then together. Together they move completion by <b>${num(t.impact_all_days, 1)} days</b>${t.impacted_finish_date ? ` (to ${day(t.impacted_finish_date)})` : ''}. Indicative extension of time (employer's and neutral events): <b>${num(t.eot_indicative_days, 1)} days</b>; contractor's own events: ${num(t.contractor_days, 1)} days.` : esc(t.reason || '')}</p>
+    <table><thead><tr><th>Event</th><th>Date</th><th>Activity</th><th>Risk</th><th class="n">Days</th><th class="n">Moves completion</th><th>Notice due</th></tr></thead><tbody>
+    ${c.events.map(e => { const x = imp[e.id] || {}; return `<tr><td>${esc(e.title)}${e.note ? `<div class="nt">${esc(e.note)}</div>` : ''}</td><td>${day(e.date)}</td><td>${esc(e.activity)}</td><td>${RESP[e.responsibility] || ''}</td><td class="n">${num(e.days)}</td><td class="n">${x.impact_days != null ? num(x.impact_days, 1) : 'n/a'}</td><td>${day(e.notice_due)}</td></tr>`; }).join('')}
+    </tbody></table>
+    ${(t.notes || []).map(n => `<p class="fine">${esc(n)}</p>`).join('')}
+    <p class="fine">${esc(t.method || '')}</p></section>`;
+  }
+  if ((c.variations || []).length) {
+    const s = c.summary;
+    out += `<section><h2>${sec()}. Variations</h2>
+    <p>Approved: ${s.by_status.approved}, value PKR ${num(s.approved_value_pkr)}${s.approved_pct_of_boq != null ? ` (${num(s.approved_pct_of_boq, 1)}% of the BOQ)` : ''}; pending: PKR ${num(s.pending_value_pkr)}. Time granted so far on variations and events: <b>${num(c.extension_days)} days</b>.</p>
+    <table><thead><tr><th>No.</th><th>Variation</th><th>Status</th><th class="n">Value (PKR)</th><th class="n">Days claimed</th><th class="n">Days granted</th></tr></thead><tbody>
+    ${c.variations.map(v => `<tr><td>${esc(v.number)}</td><td>${esc(v.title)}${v.reference ? `<div class="nt">${esc(v.reference)}</div>` : ''}</td><td>${esc(v.status)}</td><td class="n">${num(v.value_pkr)}</td><td class="n">${num(v.days_claimed)}</td><td class="n">${num(v.days_granted)}</td></tr>`).join('')}
+    </tbody></table></section>`;
+  }
+  return out;
+}
+
 function render(d) {
+  let k = 3;
+  const sec = () => ++k;
   const p = d.project, dl = d.delay || {}, w = d.early_warning || {}, f = d.forecast;
   document.title = `Evidence pack: ${p.name}`;
   const band = dl.delay_band || {};
@@ -99,19 +127,21 @@ function render(d) {
     <p class="fine">Slip in a window is the change in schedule variance (earned schedule) between two updates. Weather days count as days (neutral); the rest is shared by event count between client-side events (late IPCs, variations, design changes) and contractor-side events. Windows with both are concurrent and need the planner's review.</p>
   </section>
 
-  ${(d.critical_activities_behind || []).length ? `<section><h2>4. Critical activities behind programme</h2>
+  ${(d.critical_activities_behind || []).length ? `<section><h2>${sec()}. Critical activities behind programme</h2>
     <table><thead><tr><th>Activity</th><th class="n">Planned</th><th class="n">Done</th><th class="n">Behind (days)</th></tr></thead><tbody>
     ${d.critical_activities_behind.map(a => `<tr><td><b>${esc(a.id)}</b> ${esc(a.name)}</td><td class="n">${num(a.planned_pct)}%</td><td class="n">${num(a.actual_pct)}%</td><td class="n">${num(a.behind_days, 1)}</td></tr>`).join('')}
     </tbody></table></section>` : ''}
 
-  <section><h2>${(d.critical_activities_behind || []).length ? 5 : 4}. Contemporaneous site records</h2>
+  ${claims(d.claims, sec)}
+
+  <section><h2>${sec()}. Contemporaneous site records</h2>
     <table class="log"><thead><tr><th>#</th><th>Date</th><th>Reported by</th><th>What was reported</th><th class="n">SPI</th><th class="n">Forecast</th></tr></thead><tbody>
     ${(d.site_records || []).map(r => `<tr><td>${r.no}</td><td>${day(r.at)}</td><td>${esc(r.reporter)}</td>
       <td>${(r.reported || []).map(esc).join('; ')}${r.note ? `<div class="nt">&ldquo;${esc(r.note)}&rdquo;</div>` : ''}</td>
       <td class="n">${num(r.spi, 2)}</td><td class="n"><span style="color:${BAND[r.band] || 'inherit'}">${pct(r.forecast_overrun_pct)}</span></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No site records yet.</td></tr>'}
     </tbody></table></section>
 
-  ${(d.actions || []).length ? `<section><h2>${(d.critical_activities_behind || []).length ? 6 : 5}. What is driving the forecast, and who acts</h2>
+  ${(d.actions || []).length ? `<section><h2>${sec()}. What is driving the forecast, and who acts</h2>
     <table><thead><tr><th>Owner</th><th>Driver</th><th class="n">Adds</th><th>Action this week</th></tr></thead><tbody>
     ${d.actions.map(a => `<tr><td>${esc(a.owner_label)}</td><td>${esc(a.reason)}</td><td class="n">+${num(a.adds_pct_points, 1)} pts</td><td>${esc(a.action)}</td></tr>`).join('')}
     </tbody></table></section>` : ''}

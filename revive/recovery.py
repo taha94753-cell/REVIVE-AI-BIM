@@ -27,7 +27,8 @@ def project_risk(prob: float, overrun: float) -> float:
 def run_recovery(gate: str, spi, time_overrun_pct: float, high_risk_probability: float = 0.5,
                  ld_per_day=None, budget_pkr=None, deadline_day=None, rework: str | None = None,
                  with_curve: bool = True, elapsed_pct: float | None = None, simulate_risk: bool = True,
-                 weather_lost_offsets: list[int] | None = None, overhead_per_day=None) -> dict:
+                 weather_lost_offsets: list[int] | None = None, overhead_per_day=None,
+                 extension_days: float = 0.0) -> dict:
     cfg = load_config()
     acts = load_schedule()
     frac = cfg["gates"][gate]["elapsed_fraction"] if elapsed_pct in (None, "") else max(0.01, min(0.95, float(elapsed_pct) / 100))
@@ -35,7 +36,8 @@ def run_recovery(gate: str, spi, time_overrun_pct: float, high_risk_probability:
     weather = apply_weather(acts, fc, weather_lost_offsets) if weather_lost_offsets else None
     ld = cfg["optimizer"]["default_ld_per_day_pkr"] if ld_per_day in (None, "") else float(ld_per_day)
     budget = float(budget_pkr) if budget_pkr not in (None, "", 0) else None
-    deadline = fc["planned_finish"] if deadline_day in (None, "") else float(deadline_day)
+    # the contract completion moves by the time granted so far (approved variations, delay events)
+    deadline = fc["planned_finish"] + float(extension_days or 0) if deadline_day in (None, "") else float(deadline_day)
     oh = None if overhead_per_day in (None, "") else float(overhead_per_day)
     opt = optimise(acts, fc, ld, budget, deadline, oh)
     ok = opt.get("status") == "Optimal"
@@ -88,7 +90,8 @@ def run_recovery(gate: str, spi, time_overrun_pct: float, high_risk_probability:
         "gate": gate, "t0_day": round(t0, 1), "earned_schedule_day": round(fc["earned_schedule"], 1),
         "spi_used": spi_u, "duration_scale_k": round(fc["k"], 3),
         "planned_finish_day": round(fc["planned_finish"], 1), "forecast_finish_day": round(fc["forecast_finish"], 1),
-        "deadline_day": round(deadline, 1), "project_risk": round(proj, 3),
+        "deadline_day": round(deadline, 1), "extension_days": round(float(extension_days or 0), 1),
+        "project_risk": round(proj, 3),
         "months": {"planned": round(fc["planned_finish"] / DAYS_PER_MONTH, 1),
                    "forecast": round(fc["forecast_finish"] / DAYS_PER_MONTH, 1),
                    "recovered": round(opt.get("recovered_finish_day", fc["forecast_finish"]) / DAYS_PER_MONTH, 1)},

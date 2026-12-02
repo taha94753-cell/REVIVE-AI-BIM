@@ -29,7 +29,10 @@ CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY AUTOINCREMENT, compa
 CREATE INDEX IF NOT EXISTS idx_projects_company ON projects(company_id);
 CREATE TABLE IF NOT EXISTS project_files (path TEXT PRIMARY KEY, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS project_schedule (project_id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL,
-  loading TEXT, updates TEXT, boq TEXT, updated_at TEXT NOT NULL);
+  loading TEXT, updates TEXT, boq TEXT, variations TEXT, delay_events TEXT, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL,
+  project_id INTEGER NOT NULL, user_id INTEGER, user_name TEXT, at TEXT NOT NULL, action TEXT NOT NULL, detail TEXT);
+CREATE INDEX IF NOT EXISTS idx_audit_project ON audit_log(company_id, project_id);
 """
 DETAIL_KEYS = ("project_type", "province", "contract_value", "contract_type", "client_sector", "planned_months",
                "floor_area_m2", "storeys", "length_km", "description")
@@ -39,7 +42,7 @@ TEXT_MAX = 160
 def _conn():
     c = connect(SCHEMA)
     add_columns(c, "projects", {"progress": "TEXT"})
-    add_columns(c, "project_schedule", {"boq": "TEXT"})
+    add_columns(c, "project_schedule", {"boq": "TEXT", "variations": "TEXT", "delay_events": "TEXT"})
     return c
 
 
@@ -200,27 +203,48 @@ def schedule_data(company_id: int, pid: int) -> dict:
     """{"loading": cost/resource/progress data of the baseline file or None, "schedule_updates": [snapshots],
     "boq": the priced bill of quantities and its links to activities (boq.py) or None}."""
     with _conn() as c:
-        r = c.execute("SELECT loading, updates, boq FROM project_schedule WHERE project_id = ? AND company_id = ?",
+        r = c.execute("SELECT loading, updates, boq, variations, delay_events FROM project_schedule "
+                      "WHERE project_id = ? AND company_id = ?",
                       (int(pid), int(company_id))).fetchone()
     r = dict(r) if r else {}
     return {"loading": json.loads(r["loading"]) if r.get("loading") else None,
             "schedule_updates": json.loads(r["updates"]) if r.get("updates") else [],
-            "boq": json.loads(r["boq"]) if r.get("boq") else None}
+            "boq": json.loads(r["boq"]) if r.get("boq") else None,
+            "variations": json.loads(r["variations"]) if r.get("variations") else [],
+            "delay_events": json.loads(r["delay_events"]) if r.get("delay_events") else []}
 
 
 def set_schedule_data(company_id: int, pid: int, **fields) -> dict | None:
-    """fields: loading=dict|None, schedule_updates=list|None and/or boq=dict|None. Only for a project this company owns."""
+    """fields: loading, schedule_updates, boq, variations, delay_events. Only for a project this company owns."""
     if not get(company_id, pid):
         return None
     cur = schedule_data(company_id, pid)
-    cur.update({k: v for k, v in fields.items() if k in ("loading", "schedule_updates", "boq")})
+    cur.update({k: v for k, v in fields.items() if k in ("loading", "schedule_updates", "boq", "variations", "delay_events")})
     dump = lambda v: json.dumps(v) if v else None
     with _conn() as c:
-        c.execute("INSERT OR REPLACE INTO project_schedule (project_id, company_id, loading, updates, boq, updated_at) "
-                  "VALUES (?,?,?,?,?,?)",
-                  (int(pid), int(company_id), dump(cur["loading"]), dump(cur["schedule_updates"]), dump(cur["boq"]), _now()))
+        c.execute("INSERT OR REPLACE INTO project_schedule (project_id, company_id, loading, updates, boq, variations, "
+                  "delay_events, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                  (int(pid), int(company_id), dump(cur["loading"]), dump(cur["schedule_updates"]), dump(cur["boq"]),
+                   dump(cur["variations"]), dump(cur["delay_events"]), _now()))
     touch(company_id, pid)
     return cur
+
+
+# ------------------------------------------------------------------ audit trail (append-only)
+def log(company_id: int, pid: int, user: dict | None, action: str, detail: str = "") -> None:
+    """Who changed what on a project, and when. Rows are only ever added (and removed with the project)."""
+    with _conn() as c:
+        c.execute("INSERT INTO audit_log (company_id, project_id, user_id, user_name, at, action, detail) "
+                  "VALUES (?,?,?,?,?,?,?)",
+                  (int(company_id), int(pid), (user or {}).get("id"), _txt((user or {}).get("name"), 80) or "Site link",
+                   _now(), _txt(action, 120), _txt(detail, 400)))
+
+
+def history(company_id: int, pid: int, limit: int = 300) -> list[dict]:
+    with _conn() as c:
+        rows = c.execute("SELECT at, user_name, action, detail FROM audit_log WHERE company_id = ? AND project_id = ? "
+                         "ORDER BY id DESC LIMIT ?", (int(company_id), int(pid), int(limit))).fetchall()
+    return [dict(r) for r in rows]
 
 
 def touch(company_id: int, pid: int) -> None:
@@ -237,6 +261,7 @@ def delete(company_id: int, pid: int) -> bool:
     with _conn() as c:
         c.execute("DELETE FROM projects WHERE id = ? AND company_id = ?", (int(pid), int(company_id)))
         c.execute("DELETE FROM project_schedule WHERE project_id = ? AND company_id = ?", (int(pid), int(company_id)))
+        c.execute("DELETE FROM audit_log WHERE project_id = ? AND company_id = ?", (int(pid), int(company_id)))
     d = workspace_dir(company_id, pid)
     prefix = str(d / "x")[:-1]   # the folder plus separator, so p1 never matches p10
     with _conn() as c:
@@ -257,6 +282,7 @@ def delete_company(company_id: int) -> int:
     store.delete_for_company(company_id)
     with _conn() as c:
         c.execute("DELETE FROM project_schedule WHERE company_id = ?", (int(company_id),))
+        c.execute("DELETE FROM audit_log WHERE company_id = ?", (int(company_id),))
     shutil.rmtree(workspace_dir(company_id), ignore_errors=True)
     return len(pids)
 
@@ -267,7 +293,8 @@ def files(p: dict | None) -> dict | None:
         return None
     _restore_files([p.get("schedule_file"), p.get("ifc_file")])
     from .boq import overlay
-    boq = overlay(schedule_data(p["company_id"], p["id"])["boq"]) if p.get("id") and p.get("company_id") else None
+    sd = schedule_data(p["company_id"], p["id"]) if p.get("id") and p.get("company_id") else {}
+    boq = overlay(sd.get("boq"), sd.get("variations")) if sd else None
     return {"schedule": p.get("schedule_file"), "ifc_mode": p.get("ifc_mode") or "demo", "ifc": p.get("ifc_file"),
             "boq": boq}
 

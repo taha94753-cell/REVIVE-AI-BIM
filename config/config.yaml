@@ -110,6 +110,7 @@ risk_bands:            # applied to the forecast time overrun (%)
   - {name: Critical, max: 100000, color: "#FF4D5E"}
 
 delay:                 # current delay analysis (revive/delay.py): delay to date as % of planned duration
+  notice_days: 28       # VERIFY: notice period for a claim after an event (FIDIC 2017 sub-clause 20.2: 28 days)
   bands:
     - {name: On programme,     max_pct: 2,      color: "#3DD68C"}
     - {name: Minor slip,       max_pct: 5,      color: "#F2C94C"}

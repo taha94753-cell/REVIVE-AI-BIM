@@ -426,21 +426,24 @@ def used(it: dict) -> bool:
     return it["source"] in ("file", "confirmed") and bool(it["activities"])
 
 
-def overlay(boq: dict | None) -> dict | None:
-    """The small part of the BOQ that load_schedule needs: amounts grouped by the activities they are linked to."""
-    if not boq:
+def overlay(boq: dict | None, variations: list[dict] | None = None) -> dict | None:
+    """The small part of the BOQ that load_schedule needs: amounts grouped by the activities they are linked to,
+    plus approved variations (registers.overlay_groups), which add work to the activities they change."""
+    from .registers import overlay_groups
+    extra = overlay_groups(variations or [])
+    if not boq and not extra:
         return None
     groups: dict[tuple, dict] = {}
-    for it in boq.get("items") or []:
+    for it in (boq or {}).get("items") or []:
         if not used(it):
             continue
         key = (tuple(it["activities"]), it.get("lp_share"))
         g = groups.setdefault(key, {"ids": list(key[0]), "lp_share": key[1], "amount": 0.0})
         g["amount"] += it["amount"]
-    if not groups:
+    if not groups and not extra:
         return None
     a = assumptions(boq)
-    return {"groups": list(groups.values()), "premium": a["acceleration_premium"], "shares": a["labour_plant_share"]}
+    return {"groups": list(groups.values()) + extra, "premium": a["acceleration_premium"], "shares": a["labour_plant_share"]}
 
 
 def _lp_share(trade: str, item_share, shares: dict | None = None) -> float:
@@ -583,7 +586,7 @@ def read_measurement(path: Path, filename: str, boq: dict) -> dict:
             nos.setdefault(_key(it["no"]), []).append(it["n"])
         descs.setdefault(_key(it["desc"]), []).append(it["n"])
     done: dict[int, float] = {}
-    rep = {"rows": 0, "matched": 0, "unmatched": 0, "over_measured": 0, "sheets_read": []}
+    rep = {"rows": 0, "matched": 0, "unmatched": 0, "over_measured": 0, "over_items": [], "sheets_read": []}
     for title, rows in _sheets(Path(path), filename):
         head = _find_header(rows, _measurement_header)
         if head is None:
@@ -620,6 +623,7 @@ def read_measurement(path: Path, filename: str, boq: dict) -> dict:
                 continue
             if share > 1.0 + 1e-9:
                 rep["over_measured"] += 1
+                rep["over_items"].append(n)
             done[n] = max(0.0, min(1.0, share))
             rep["matched"] += 1
     if not rep["sheets_read"]:

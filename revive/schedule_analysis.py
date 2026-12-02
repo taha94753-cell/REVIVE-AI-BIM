@@ -332,7 +332,8 @@ def analyse(project: dict, acts, basis: str | None = None) -> dict:
     base = cpm(acts)
     planned = float(base["finish"])
     from .boq import merge_loading, overlay
-    loading, from_boq = merge_loading(project.get("loading"), overlay(project.get("boq")), acts, cfg["min_cost_coverage"])
+    loading, from_boq = merge_loading(project.get("loading"), overlay(project.get("boq"), project.get("variations")), acts,
+                                       cfg["min_cost_coverage"])
     w, basis, bac = weights(acts, loading, asked)
     from_boq = from_boq and basis == "cost"
     det, inputs = project.get("details") or {}, project.get("inputs") or {}
