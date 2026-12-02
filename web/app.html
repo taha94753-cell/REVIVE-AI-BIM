@@ -142,8 +142,48 @@
       </div>
       <details class="formulation"><summary>How the current delay is measured</summary><div id="dl-method"></div></details>
     </div>
+    <div id="regs" hidden>
+      <div class="sched-head"><h3>Changes and claims</h3>
+        <p class="muted">The contract record: variations and delay events. Approved variations add their value to the activities they change, and time granted moves the completion the recovery plan aims for. Each delay event is put into the latest progress update to show how far it moves completion.</p></div>
+      <div class="dl-notes" id="reg-notes"></div>
+      <dl class="dl-kpis" id="reg-kpis"></dl>
+      <div class="dl-grid">
+        <div class="panel">
+          <div class="row-head"><h3>Variations</h3><button type="button" class="btn ghost sm" id="vo-new">Add a variation</button></div>
+          <form id="vo-form" hidden>
+            <input type="hidden" id="vo-id">
+            <div class="prog-top"><label>Title<input id="vo-title" maxlength="160" required></label><label>Number<input id="vo-number" maxlength="20" placeholder="VO-01"></label></div>
+            <div class="prog-top"><label>Status<select id="vo-status"><option value="proposed">Proposed</option><option value="submitted">Submitted</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></label><label>Date<input type="date" id="vo-date"></label></div>
+            <div class="prog-top"><label>Value (PKR)<input type="number" id="vo-value" step="1000"></label><label>Days claimed<input type="number" id="vo-claimed" min="0" step="1"></label><label>Days granted<input type="number" id="vo-granted" min="0" step="1" data-tip="Only an approved variation grants time."></label></div>
+            <div class="prog-top"><label>Activities it changes (ids, separated by ;)<input id="vo-acts" list="reg-acts" placeholder="A06; A08"></label><label>BOQ items it covers (item numbers)<input id="vo-items" placeholder="2.3; 3.1"></label></div>
+            <div class="prog-top"><label>Reference<input id="vo-ref" maxlength="80" placeholder="Engineer's instruction no."></label></div>
+            <label>Note<input id="vo-note" maxlength="600"></label>
+            <div class="form-actions"><button class="btn primary" type="submit">Save the variation</button><button class="btn ghost" type="button" id="vo-cancel">Cancel</button></div>
+          </form>
+          <div class="table-wrap"><table class="grid" id="vo-table"><thead><tr><th>Variation</th><th>Status</th><th class="n">Value</th><th class="n">Days</th><th></th></tr></thead><tbody></tbody></table></div>
+          <div id="vo-over"></div>
+        </div>
+        <div class="panel">
+          <div class="row-head"><h3>Delay events</h3><button type="button" class="btn ghost sm" id="ev-new">Add a delay event</button></div>
+          <form id="ev-form" hidden>
+            <input type="hidden" id="ev-id">
+            <label>What happened<input id="ev-title" maxlength="160" required placeholder="Level 2 drawings issued late"></label>
+            <div class="prog-top"><label>Activity it hits<input id="ev-activity" list="reg-acts" required placeholder="A08"></label><label>How<select id="ev-kind"><option value="prolong">Prolongs the activity</option><option value="hold">Holds its start</option></select></label></div>
+            <div class="prog-top"><label>Delay (days)<input type="number" id="ev-days" min="1" step="1" required></label><label>Event date<input type="date" id="ev-date"></label><label>Risk carried by<select id="ev-resp"><option value="employer">Employer</option><option value="contractor">Contractor</option><option value="neutral">Neutral</option></select></label></div>
+            <div class="prog-top"><label>Days granted<input type="number" id="ev-granted" min="0" step="1"></label><label>Linked variation<select id="ev-vo"><option value="">None</option></select></label></div>
+            <label>Note<input id="ev-note" maxlength="600"></label>
+            <div class="form-actions"><button class="btn primary" type="submit">Save the event</button><button class="btn ghost" type="button" id="ev-cancel">Cancel</button></div>
+          </form>
+          <div class="table-wrap"><table class="grid" id="ev-table"><thead><tr><th>Event</th><th class="n">Days</th><th class="n">Moves completion</th><th>Notice by</th><th></th></tr></thead><tbody></tbody></table></div>
+          <p class="fine" id="ev-summary"></p>
+          <details class="formulation"><summary>How the time impact is worked out</summary><div id="ev-method"></div></details>
+        </div>
+      </div>
+      <datalist id="reg-acts"></datalist>
+    </div>
     <div id="sched" hidden>
-      <div class="sched-head"><h3>Schedule analysis</h3><p class="muted" id="sched-basis"></p></div>
+      <div class="sched-head"><h3>Schedule analysis</h3><p class="muted" id="sched-basis"></p>
+        <label class="sched-basis-pick">Weight progress by<select id="sched-basis-pick"><option value="auto">Cost when available, else duration</option><option value="cost">Cost</option><option value="labour">Labour hours</option><option value="duration">Duration</option></select></label></div>
       <div class="dl-notes" id="sched-notes"></div>
       <dl class="dl-kpis" id="sched-kpis"></dl>
       <div class="dl-grid">
@@ -185,6 +225,10 @@
         </div>
       </div>
     </div>
+    <details class="formulation" id="audit" hidden><summary>Project history (who changed what)</summary>
+      <div class="table-wrap"><table class="grid" id="audit-table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody></tbody></table></div>
+      <p class="fine">Every upload and change to this project's records is kept here and cannot be edited. Entries are removed only with the project.</p>
+    </details>
   </section>
 
 <section id="assess" class="sheet tabpanel" role="tabpanel" aria-labelledby="tab-assess" tabindex="-1" hidden>
@@ -353,12 +397,67 @@
         <button type="button" class="btn ghost" id="reset-sched">Use the demo schedule</button>
       </div>
     </div>
+    <div class="panel boq" id="boq">
+      <div class="row-head"><h3>Bill of quantities</h3><span class="fine" style="margin:0" id="boq-status">No BOQ yet</span></div>
+      <p class="muted">Upload the priced BOQ and link its items to the schedule activities. The linked amounts become each activity's budget, so progress is weighted by cost, and they price the crash cost of every activity the recovery plan accelerates.</p>
+      <div class="twin-actions">
+        <label class="btn ghost file">Upload priced BOQ (.xlsx, .xls or .csv)<input type="file" id="boq-file" accept=".xlsx,.xlsm,.xls,.csv" hidden></label>
+        <button type="button" class="btn ghost" id="boq-accept" hidden>Accept the suggested links</button>
+        <button type="button" class="btn ghost" id="boq-remove" hidden>Remove the BOQ</button>
+      </div>
+      <div class="dl-notes" id="boq-notes"></div>
+      <dl class="dl-kpis" id="boq-kpis" hidden></dl>
+      <details class="formulation" id="boq-asm-wrap" hidden><summary>Crash cost assumptions for this contract</summary>
+        <p class="muted">Defaults come from config.yaml and are marked VERIFY. Replace them with this contract's figures: the premium paid for accelerated work (overtime, extra shifts, lost productivity) and, from the rate analysis, the share of each trade's rates that is labour and plant.</p>
+        <form id="boq-asm">
+          <div class="prog-top"><label>Acceleration premium (%)<input type="number" id="boq-prem" min="0" max="300" step="1" required></label><span class="fine" id="boq-prem-src"></span></div>
+          <div class="table-wrap"><table class="grid" id="boq-shares"><thead><tr><th>Trade</th><th class="n">Labour and plant share (%)</th><th>Source</th></tr></thead><tbody></tbody></table></div>
+          <div class="form-actions"><button class="btn primary" type="submit">Save the assumptions</button></div>
+        </form>
+      </details>
+      <details class="formulation" id="boq-meas-wrap" hidden><summary>Measured progress (quantities to date)</summary>
+        <p class="muted">Upload the measurement of work done, as in an interim payment certificate: the BOQ with a cumulative "Qty to date" or "Amount to date" column, or REVIVE's template filled in. Each activity's % complete becomes its value done over its BOQ amount, and the measurement is kept as a dated progress update.</p>
+        <p><button type="button" class="btn ghost sm" id="boq-template">Download the measurement template (.csv)</button></p>
+        <form id="boq-meas-form">
+          <div class="prog-top">
+            <label>Measurement (.xlsx, .xls, .csv)<input type="file" id="boq-meas-file" accept=".xlsx,.xlsm,.xls,.csv" required></label>
+            <label>Status date<input type="date" id="boq-meas-date"></label>
+          </div>
+          <div class="prog-top">
+            <label>Contract time elapsed (%)<input type="number" id="boq-meas-elapsed" min="0" max="300" step="1" placeholder="worked out from the dates"></label>
+            <div class="form-actions" style="align-self:end"><button class="btn primary" type="submit" id="boq-meas-go">Upload measurement</button></div>
+          </div>
+        </form>
+        <p class="fine" id="boq-meas-result"></p>
+      </details>
+      <details class="formulation" id="boq-unpriced-wrap" hidden><summary id="boq-unpriced-sum">Activities without BOQ money</summary>
+        <p class="muted">These activities have no BOQ item linked to them, so they carry no budget and keep the schedule's own crash cost. Link items to them in the list below.</p>
+        <ul class="plain" id="boq-unpriced"></ul>
+      </details>
+      <details class="formulation" id="boq-items-wrap" hidden><summary>Items and the activities they belong to</summary>
+        <div class="prog-top"><label>Show<select id="boq-filter"><option value="all">All items</option><option value="suggested">Suggested links to check</option><option value="none">Items not linked</option><option value="used">Linked items</option></select></label></div>
+        <datalist id="boq-acts"></datalist>
+        <div class="table-wrap"><table class="grid" id="boq-items"><thead><tr><th>Item</th><th class="n">Amount</th><th>Activities (ids, separated by ;)</th><th>Link</th></tr></thead><tbody></tbody></table></div>
+        <p class="fine" id="boq-items-fine"></p>
+      </details>
+      <details class="formulation" id="boq-acts-wrap" hidden><summary>Budget and crash cost per activity from the BOQ</summary>
+        <div class="table-wrap"><table class="grid" id="boq-act-table"><thead><tr><th>Activity</th><th class="n">BOQ amount</th><th class="n">Labour and plant</th><th class="n">Crash cost per day</th></tr></thead><tbody></tbody></table></div>
+      </details>
+      <details class="formulation"><summary>How the BOQ is used</summary><ul class="plain">
+        <li><b>Reading</b>: every sheet with Description, Quantity and Rate (or Amount) columns is a bill, in .xlsx, .xls or .csv; a header split over two rows is read as one. Summary sheets, headings and total rows are skipped, so nothing is counted twice. An "Activity" column links items directly; a "Labour and plant %" column gives each rate's labour and plant share.</li>
+        <li><b>Links</b>: without an Activity column REVIVE suggests links from construction keywords, using the item a "Ditto" row repeats and, when the description alone finds nothing, the section heading above it. Items that only name a trade (reinforcement, formwork) are spread over every activity of that trade. Provisional sums, prime cost sums, dayworks and contingencies are never suggested. A suggestion is not used until you accept it. An item linked to several activities is split by their durations.</li>
+        <li><b>Measured progress</b>: an item's share done is its quantity to date over its BOQ quantity (capped at 100%; more is flagged as a possible variation). Its value done fills its activities in planned order, so 40% of the masonry completes the ground floor before the first floor. Activities without BOQ money are not measured and are assumed to follow the plan. Measured value is not actual cost, so it never gives a CPI.</li>
+        <li><b>Budgets</b>: when the schedule file itself carries no cost, the linked BOQ amounts weight progress, S-curves and cash flow by cost.</li>
+        <li><b>Crash cost per day</b> = labour and plant amount &times; acceleration premium &divide; duration. Materials cost the same however fast they go in. The premium and the labour and plant shares by trade are assumptions in config.yaml, marked VERIFY: set them from your contract and rate analysis.</li></ul></details>
+    </div>
     <form class="controls" id="rec-form">
       <label>Liquidated damages per day (PKR)<input type="number" id="ld" min="0" step="10000"></label>
+      <label>Site overheads per day (PKR)<input type="number" id="overhead" min="0" step="10000" data-tip="Time-related site costs of every day the project runs (staff, plant hire, site office). Each day finished earlier saves them."></label>
       <label>Recovery budget cap (PKR, optional)<input type="number" id="budget" min="0" step="100000" placeholder="No cap"></label>
       <label>Target completion day (optional)<input type="number" id="deadline" min="1" step="1" placeholder="Contract completion"></label>
       <button class="btn mark" type="submit">Optimise recovery</button>
     </form>
+    <div class="note warn" id="rec-demo" hidden></div>
     <p class="lede" id="rec-summary"></p>
     <dl class="kpis" id="rec-kpis"></dl>
     <div class="sim" id="sim" hidden>
@@ -371,8 +470,12 @@
       </div>
     </div>
     <div class="rec-grid reveal">
-      <div><h3>Cost of finishing earlier</h3><p class="fine">Each point is the cheapest way to finish on that day, solved as its own LP. The optimum balances crash cost against liquidated damages.</p><div id="curve" class="chart"></div></div>
-      <div><h3>Activities to accelerate</h3><div class="table-wrap"><table class="grid" id="plan-table"><thead><tr><th>Activity</th><th>How</th><th class="n">Days</th><th class="n">Cost</th></tr></thead><tbody></tbody></table></div></div>
+      <div><h3>Cost of finishing earlier</h3><p class="fine">Each point is the cheapest way to finish on that day (crashing and overlaps), solved as its own LP. The plan also counts the site overheads of every day the project runs; they are not drawn here.</p><div id="curve" class="chart"></div></div>
+      <div><h3>Activities to accelerate</h3><div class="table-wrap"><table class="grid" id="plan-table"><thead><tr><th>Activity</th><th>How</th><th class="n">Days</th><th class="n">Cost</th></tr></thead><tbody></tbody></table></div>
+        <p class="fine" id="plan-trades"></p>
+        <div id="ft-wrap" hidden><h3 class="gap">Work to overlap (fast-tracking)</h3>
+          <p class="fine">Each successor starts before its predecessor finishes, by the days shown. The cost prices rework and coordination risk; check every overlap with the site team before you commit to it.</p>
+          <div class="table-wrap"><table class="grid" id="ft-table"><thead><tr><th>Predecessor</th><th>Successor starts early</th><th class="n">Days</th><th class="n">Cost</th></tr></thead><tbody></tbody></table></div></div></div>
     </div>
     <h3 class="gap">Schedule: baseline, forecast and recovered</h3>
     <div id="gantt" class="chart wide"></div>

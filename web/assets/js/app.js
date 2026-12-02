@@ -261,6 +261,7 @@ function renderResult() {
       : '<p class="note">No recovery trigger: health score, SPI and CPI are within limits.</p>'}
     ${tr ? `<p class="note">${esc(tr.note)} Out-of-fold forecast: ${fmt.pct(tr.oof_time_overrun_pct, 1)}; recorded overrun: ${fmt.pct(tr.actual_time_overrun_pct, 1)}.</p>` : ''}
     ${p.mode_note ? `<p class="fine">${esc(p.mode_note)}</p>` : ''}
+    ${p.applicability && p.applicability.status !== 'inside' ? `<div class="note warn"><strong>${esc(p.applicability.note)}</strong>${p.applicability.reasons.length ? `<ul>${p.applicability.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}</div>` : ''}
     ${p.missing_inputs.length ? `<p class="fine">${p.missing_inputs.length} answers left blank: ${esc(p.missing_inputs.slice(0, 4).join(', '))}${p.missing_inputs.length > 4 ? ' and others' : ''}.</p>` : ''}`;
 
   // animate from what was on screen to the new forecast
@@ -306,7 +307,7 @@ function recoveryBody() {
   const p = S.prediction, num = id => { const v = $(id).value; return v === '' ? null : Number(v); };
   return { gate: p.gate, spi: S.inputs[p.gate === 'G50' ? 'spi_50' : 'spi_25'], time_overrun_pct: p.time_overrun_pct,
     high_risk_probability: p.high_risk_probability, rework: S.inputs.rework_q1,
-    ld_per_day: num('#ld'), budget_pkr: num('#budget'), deadline_day: num('#deadline'), elapsed_pct: S.elapsedPct ?? null,
+    ld_per_day: num('#ld'), overhead_per_day: num('#overhead'), budget_pkr: num('#budget'), deadline_day: num('#deadline'), elapsed_pct: S.elapsedPct ?? null,
     weather_lost_offsets: $('#wx-apply').checked && S.weather?.available ? S.weather.lost_forecast_offsets : null };
 }
 
@@ -329,7 +330,9 @@ function kpiCells(host, items) {
 
 function renderRecovery() {
   const r = S.recovery, o = r.optimisation;
-  $('#recover-intro').textContent = `A linear programme chooses which activities of the baseline schedule (${r.activities.length} activities, planned ${r.months.planned} months) to accelerate, so every day bought costs less than a day of liquidated damages.`;
+  $('#rec-demo').hidden = !r.schedule?.demo;
+  $('#rec-demo').textContent = r.schedule?.warning || '';
+  $('#recover-intro').textContent = `An optimiser chooses which activities of the baseline schedule (${r.activities.length} activities, planned ${r.months.planned} months) to accelerate or overlap, so every day bought costs less than what a day costs late: liquidated damages past the target plus the site overheads of every day the project runs.`;
   if (o.status !== 'Optimal') {
     $('#rec-summary').textContent = o.message; $('#rec-kpis').innerHTML = ''; return;
   }
@@ -337,17 +340,21 @@ function renderRecovery() {
   $('#rec-summary').textContent = !late
     ? `The forecast finish (month ${fmt.mo(o.forecast_finish_day)}) is within the target (month ${fmt.mo(o.deadline_day)}), so no acceleration is bought.`
     : o.plan.length === 0
-      ? `The forecast finish is ${fmt.num(o.days_late_before)} days late, but every available acceleration costs more per day than the liquidated damages, so the cheapest plan is to accept the delay.`
-      : `The forecast finish is month ${fmt.mo(o.forecast_finish_day)}, ${fmt.num(o.days_late_before)} days after the target. Accelerating ${o.plan.length} activities for ${fmt.pkr(o.crash_cost_pkr)} brings completion forward ${fmt.num(o.days_recovered)} days and cuts liquidated damages from ${fmt.pkr(o.ld_before_pkr)} to ${fmt.pkr(o.ld_after_pkr)}.`;
+      ? `The forecast finish is ${fmt.num(o.days_late_before)} days late, but every available acceleration costs more per day than the liquidated damages and overheads it saves, so the cheapest plan is to accept the delay.`
+      : `The forecast finish is month ${fmt.mo(o.forecast_finish_day)}, ${fmt.num(o.days_late_before)} days after the target. Accelerating ${o.plan.length} activities${o.fast_tracking.length ? ` and overlapping ${o.fast_tracking.length} links` : ''} for ${fmt.pkr(o.recovery_cost_pkr)} brings completion forward ${fmt.num(o.days_recovered)} days, cuts liquidated damages from ${fmt.pkr(o.ld_before_pkr)} to ${fmt.pkr(o.ld_after_pkr)} and saves ${fmt.pkr(o.overheads_saved_pkr)} of site overheads.`;
   if (r.weather) $('#rec-summary').textContent += ` Live weather: ${r.weather.lost_days_ahead} likely lost days in the forecast window add ${r.weather.finish_shift_days} days to the forecast finish${r.weather.affected.length ? ` through ${r.weather.affected.slice(0, 3).map(a => a.name.toLowerCase()).join(', ')}` : ''}.`;
   kpiCells($('#rec-kpis'), [
-    ['Days recovered', o.days_recovered, v => fmt.num(v), 'mark'], ['Recovery cost', o.crash_cost_pkr, fmt.pkr],
-    ['Liquidated damages avoided', o.ld_before_pkr - o.ld_after_pkr, fmt.pkr], ['Net saving', o.net_saving_pkr, fmt.pkr],
+    ['Days recovered', o.days_recovered, v => fmt.num(v), 'mark'], ['Recovery cost', o.recovery_cost_pkr, fmt.pkr],
+    ['Damages and overheads avoided', o.ld_before_pkr - o.ld_after_pkr + o.overheads_saved_pkr, fmt.pkr], ['Net saving', o.net_saving_pkr, fmt.pkr],
   ]);
   C.curve($('#curve'), r.curve, { day: o.recovered_finish_day, total: o.crash_cost_pkr + o.ld_after_pkr });
   $('#plan-table tbody').innerHTML = o.plan.length ? o.plan.map((p, i) => `<tr style="--d:${Math.min(400, i * 40)}ms"><td>${esc(p.name)}${p.on_critical_path ? ' <span class="tag" style="color:var(--chalk-2);border-color:var(--line-strong)">critical</span>' : ''}</td>
       <td class="muted">${esc(p.method)}</td><td class="n">${fmt.num(p.crashed_days, 1)}</td><td class="n">${fmt.pkr(p.cost_pkr)}</td></tr>`).join('')
     : '<tr><td colspan="4" class="muted">No activity is worth accelerating at these rates.</td></tr>';
+  const trades = Object.entries(o.crash_days_by_trade || {});
+  $('#plan-trades').textContent = trades.length ? `Crash days by trade (check the extra crews exist): ${trades.map(([t, d]) => `${t} ${fmt.num(d, 1)}`).join(', ')}.${o.whole_days ? ' Crashing is planned in whole days.' : ''}` : '';
+  $('#ft-wrap').hidden = !o.fast_tracking.length;
+  $('#ft-table tbody').innerHTML = o.fast_tracking.map(f => `<tr><td>${esc(f.from_name)}</td><td>${esc(f.to_name)}</td><td class="n">${fmt.num(f.overlap_days, 1)}</td><td class="n">${fmt.pkr(f.cost_pkr)}</td></tr>`).join('');
   const marks = [
     { day: r.t0_day, label: 'Checkpoint', color: 'var(--chalk)' },
     { day: r.deadline_day, label: 'Target completion', color: 'var(--go)', dash: '5 4' },
@@ -370,7 +377,7 @@ function renderRecovery() {
     }).join('');
   }
   $('#formulation').innerHTML = `<pre>${esc(o.formulation.objective)}\nsubject to\n  ${o.formulation.constraints.map(esc).join('\n  ')}\n\nSolver: ${esc(o.formulation.solver)}</pre>
-    <p class="fine">d = forecast remaining duration (baseline scaled by k = ${r.duration_scale_k} so the schedule finish matches the ML forecast), c = crash cost per day, u = crash limit, LD = liquidated damages per day, D = target completion, t0 = day ${r.t0_day} (checkpoint). Work done by the checkpoint follows Earned Schedule: ES = SPI x t0 = day ${r.earned_schedule_day}.</p>`;
+    <p class="fine">d = forecast remaining duration (baseline scaled by k = ${r.duration_scale_k} so the schedule finish matches the ML forecast), c = crash cost per day, u = crash limit, o = overlap days on a fast-trackable link (finish-to-start, no lag, predecessor not in an excluded trade; at most a share of the predecessor), f = overlap cost per day, LD = liquidated damages per day, OH = site overheads per day, D = target completion, t0 = day ${r.t0_day} (checkpoint). Work done by the checkpoint follows Earned Schedule: ES = SPI x t0 = day ${r.earned_schedule_day}.</p>`;
 }
 
 // ================================================================== twin
@@ -507,6 +514,7 @@ async function refreshBimSummary() {
   S.summary = await api('/bim/summary');
   const q = S.summary.quantities, sc = S.summary.schedule;
   S.bimConnected = !!S.summary.connected;
+  loadBoq();
   $('#sched-summary').innerHTML = `${sc.demo ? '<span class="tag demo">demo</span> ' : ''}Baseline schedule <strong>${esc(sc.file)}</strong>: ${sc.activities} activities, ${fmt.num(sc.planned_months, 1)} months planned, ${sc.weather_sensitive} weather-sensitive.${S.project ? '' : ' Open a project to upload its own schedule.'}`;
   $('#bim-fill').textContent = S.bimConnected ? 'Fill size and duration from the BIM model and schedule' : 'Fill duration from the baseline schedule';
   $('#twin .twin-bar .twin-actions').hidden = !S.bimConnected;
@@ -515,6 +523,145 @@ async function refreshBimSummary() {
     return;
   }
   $('#bim-summary').innerHTML = `<strong>${esc(q.file)}</strong>: ${fmt.num(q.elements)} elements, ${fmt.num(q.mapped_elements)} linked to ${sc.activities} schedule activities (${esc(q.mapping_source)}). ${q.storeys_above_ground} storeys, ${fmt.num(q.gross_floor_area_m2)} m\u00b2 floor area, ${fmt.num(q.concrete_m3)} m\u00b3 concrete.`;
+}
+
+// ------------------------------------------------------------------ bill of quantities (budgets and crash costs)
+const BOQ_ROWS = 300;
+async function loadBoq() {
+  if (!S.project) { S.boq = null; renderBoq(); return; }
+  try { S.boq = await api(`/projects/${S.project.id}/boq`); renderBoq(); } catch (e) { report(e); }
+}
+
+function renderBoq() {
+  const b = S.boq, on = !!b?.loaded;
+  $('#boq-accept').hidden = !on || !b.counts.suggested;
+  $('#boq-remove').hidden = !on;
+  $('#boq-kpis').hidden = $('#boq-items-wrap').hidden = !on;
+  $('#boq-acts-wrap').hidden = !on || !b.activities.length;
+  $('#boq-asm-wrap').hidden = !on;
+  $('#boq-meas-wrap').hidden = !on;
+  $('#boq-unpriced-wrap').hidden = !on || !b.unpriced.length;
+  if (!on) {
+    $('#boq-status').textContent = S.project ? 'No BOQ yet' : 'Open a project to upload its BOQ';
+    $('#boq-notes').innerHTML = '';
+    return;
+  }
+  $('#boq-status').textContent = `${b.file}, ${fmt.num(b.report.items)} items`;
+  $('#boq-notes').innerHTML = b.notes.map(n => `<p class="note warn">${esc(n)}</p>`).join('');
+  const read = b.report.sheets_read.length, skipped = b.report.sheets_skipped.length;
+  const k = [
+    ['BOQ total', fmt.pkr(b.total), `${read} bill${read === 1 ? '' : 's'} read${skipped ? `, ${skipped} summary sheet${skipped === 1 ? '' : 's'} skipped` : ''}`],
+    ['Linked to activities', `${fmt.num(b.linked_pct, 1)}%`, `${fmt.pkr(b.linked)} in use`],
+    ['Suggested, to check', `${fmt.num(b.suggested_pct, 1)}%`, `${b.counts.suggested} items wait for you`],
+    ['Not linked', String(b.counts.none), 'items, for example provisional sums'],
+  ];
+  $('#boq-kpis').innerHTML = k.map(([t, v, sub]) => `<div class="kpi"><dt>${esc(t)}</dt><dd>${esc(v)}</dd><small>${esc(sub)}</small></div>`).join('');
+  const asm = b.assumptions, src = v => v === 'project' ? 'this contract' : 'default, VERIFY';
+  $('#boq-prem').value = $('#boq-prem').dataset.was = Math.round(asm.acceleration_premium * 100);
+  $('#boq-prem-src').textContent = `Source: ${src(asm.premium_source)}`;
+  const trades = [...new Set([...b.trades, 'default'])];
+  $('#boq-shares tbody').innerHTML = trades.map(t => {
+    const v = asm.labour_plant_share[t] ?? asm.labour_plant_share.default;
+    return `<tr><td>${t === 'default' ? 'Any other trade' : esc(t)}</td><td class="n"><input type="number" min="0" max="100" step="1" data-trade="${esc(t)}" data-was="${Math.round(v * 100)}" value="${Math.round(v * 100)}" aria-label="Labour and plant share for ${esc(t)}"></td><td>${src(asm.share_sources[t] || 'default')}</td></tr>`;
+  }).join('');
+  $('#boq-unpriced-sum').textContent = `Activities without BOQ money (${b.unpriced.length}; ${fmt.num(b.activity_coverage_pct, 0)}% priced, cost weighting needs ${b.cost_basis_needs_pct}%)`;
+  $('#boq-unpriced').innerHTML = b.unpriced.map(a => `<li><b>${esc(a.id)}</b> ${esc(a.name)}${a.trade ? ` <small class="muted">${esc(a.trade)}</small>` : ''}</li>`).join('');
+  $('#boq-acts').innerHTML = b.choices.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  $('#boq-act-table tbody').innerHTML = b.activities.map(a => `<tr><td><b>${esc(a.id)}</b> ${esc(a.name)}</td><td class="n">${fmt.pkr(a.amount)}</td><td class="n">${fmt.pkr(a.labour_plant)}</td><td class="n">${fmt.pkr(a.crash_cost_per_day)}</td></tr>`).join('');
+  renderBoqItems();
+}
+
+const BOQ_SOURCE = { file: 'from the file', confirmed: 'linked', suggested: 'suggested', none: 'not linked' };
+function renderBoqItems() {
+  const b = S.boq;
+  if (!b?.loaded) return;
+  const f = $('#boq-filter').value;
+  const keep = i => f === 'all' || (f === 'used' ? ['file', 'confirmed'].includes(i.source) : i.source === f);
+  const rows = b.items.filter(keep);
+  $('#boq-items tbody').innerHTML = rows.slice(0, BOQ_ROWS).map(i => `<tr>
+    <td><small class="muted">${esc(i.bill)}${i.no ? ` &middot; ${esc(i.no)}` : ''}</small><br>${esc(i.desc)}</td>
+    <td class="n">${fmt.pkr(i.amount)}</td>
+    <td><input type="text" list="boq-acts" data-n="${i.n}" value="${esc(i.activities.join('; '))}" aria-label="Activities for item ${esc(i.no || i.n)}" placeholder="not linked"></td>
+    <td><span class="tag${i.source === 'suggested' ? ' demo' : ''}">${BOQ_SOURCE[i.source]}</span></td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">No items in this view.</td></tr>';
+  $('#boq-items-fine').textContent = rows.length > BOQ_ROWS
+    ? `Showing the first ${BOQ_ROWS} of ${rows.length} items. Add an Activity column to the BOQ to link the rest in one go.`
+    : 'Type the activity ids and leave the field to save the link. Clear the field to unlink the item.';
+  $$('#boq-items input[data-n]').forEach(el => el.addEventListener('change', () =>
+    saveBoqLinks({ [el.dataset.n]: el.value.split(/[;,\s]+/).filter(Boolean) })));
+}
+
+async function saveBoqLinks(links, accept = false) {
+  try {
+    S.boq = await post(`/projects/${S.project.id}/boq/links`, { links, accept_suggestions: accept });
+    renderBoq(); afterBoqChanged();
+  } catch (e) { report(e); }
+}
+
+async function uploadBoq(input) {
+  const f = input.files[0];
+  if (!f) return;
+  if (!S.project) { toast('Open a project first: the BOQ belongs to a project.'); input.value = ''; return; }
+  const close = toast(`Reading ${f.name}.`, 'info', { sticky: true });
+  try {
+    S.boq = await upload(`/projects/${S.project.id}/boq`, f);
+    renderBoq(); afterBoqChanged();
+    toast(`${f.name}: ${S.boq.report.items} priced items read. ${S.boq.counts.suggested} links suggested: check them, then accept.`, 'ok');
+  } catch (e) { report(e); } finally { close?.(); input.value = ''; }
+}
+
+async function saveBoqAssumptions(e) {
+  e.preventDefault();
+  // only what the person changed becomes "this contract"; an emptied share goes back to the default
+  const shares = Object.fromEntries($$('#boq-shares input[data-trade]').filter(el => el.value !== el.dataset.was)
+    .map(el => [el.dataset.trade, el.value === '' ? null : Number(el.value)]));
+  const prem = $('#boq-prem');
+  const body = { labour_plant_share_pct: shares, ...(prem.value !== prem.dataset.was && prem.value !== '' ? { acceleration_premium_pct: Number(prem.value) } : {}) };
+  if (!Object.keys(shares).length && !('acceleration_premium_pct' in body)) { toast('Nothing changed.'); return; }
+  try {
+    S.boq = await post(`/projects/${S.project.id}/boq/assumptions`, body);
+    renderBoq(); afterBoqChanged();
+    toast('Crash cost assumptions saved for this contract. The recovery plan is re-optimised.', 'ok');
+  } catch (err) { report(err); }
+}
+
+async function downloadBoqTemplate() {
+  try {
+    const r = await rawFetch(`/projects/${S.project.id}/boq/measurement-template`);
+    if (!r.ok) throw new Error((await r.json()).detail);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = 'revive_measurement.csv';
+    a.click(); URL.revokeObjectURL(a.href);
+  } catch (e) { report(e); }
+}
+
+async function submitMeasurement(e) {
+  e.preventDefault();
+  const f = $('#boq-meas-file').files[0];
+  if (!f || !S.project) return;
+  const btn = $('#boq-meas-go');
+  btn.disabled = true;
+  try {
+    S.sched = await upload(`/projects/${S.project.id}/boq/measurement`, f, { fields: { as_of: $('#boq-meas-date').value, elapsed_pct: $('#boq-meas-elapsed').value } });
+    $('#boq-meas-form').reset();
+    const m = S.sched.history[S.sched.history.length - 1]?.measured;
+    if (m) $('#boq-meas-result').textContent = `${m.report.matched} items matched${m.report.unmatched ? `, ${m.report.unmatched} not found in the BOQ` : ''}${m.report.over_measured ? `, ${m.report.over_measured} measured beyond the BOQ quantity (possible variations)` : ''}. Value of work done: ${fmt.pkr(m.value)}, ${fmt.num(m.value_pct, 1)}% of the BOQ.`;
+    renderSched(); loadProjects();
+    S.delay = await api(`/projects/${S.project.id}/delay`);
+    renderDelay();
+    toast('Measurement read. % complete per activity, SPI and the current delay are re-measured.', 'ok');
+  } catch (err) { report(err); } finally { btn.disabled = false; }
+}
+
+async function removeBoq() {
+  if (!S.project || !confirm("Remove the BOQ from this project? Crash costs go back to the schedule's own values.")) return;
+  try { S.boq = await del(`/projects/${S.project.id}/boq`); renderBoq(); afterBoqChanged(); } catch (e) { report(e); }
+}
+
+function afterBoqChanged() {
+  if (S.prediction) runRecovery();
+  refreshDelay();
 }
 
 async function uploadFile(kind, input) {
@@ -1313,19 +1460,152 @@ function refreshDelay() {
 }
 
 async function loadDelay() {
-  if (!S.project) { $('#sched').hidden = true; renderNoProject('delay'); return; }
+  if (!S.project) { $('#sched').hidden = true; $('#regs').hidden = true; $('#audit').hidden = true; renderNoProject('delay'); return; }
   if (S.tab !== 'delay' && !S.booted) return;
   loadSched();
+  loadRegs();
   try {
     S.delay = await api(`/projects/${S.project.id}/delay`);
     if (S.tab === 'delay') renderDelay();
   } catch (e) { report(e); }
 }
 
+// ------------------------------------------------------------------ changes and claims (variations, delay events) and history
+const STATUS_LABEL = { proposed: 'Proposed', submitted: 'Submitted', approved: 'Approved', rejected: 'Rejected' };
+const RESP_LABEL = { employer: 'Employer', contractor: 'Contractor', neutral: 'Neutral' };
+const ids = v => (v || '').split(/[;,\s]+/).map(x => x.trim()).filter(Boolean);
+
+async function loadRegs() {
+  if (!S.project) { $('#regs').hidden = true; $('#audit').hidden = true; return; }
+  try {
+    S.regs = await api(`/projects/${S.project.id}/registers`);
+    renderRegs();
+    loadAudit();
+  } catch (e) { $('#regs').hidden = true; report(e); }
+}
+
+async function loadAudit() {
+  try {
+    const a = await api(`/projects/${S.project.id}/audit`);
+    $('#audit').hidden = false;
+    $('#audit-table tbody').innerHTML = a.entries.length ? a.entries.map(e => `<tr><td>${esc(e.at.replace('T', ' ').slice(0, 16))}</td><td>${esc(e.user_name)}</td><td>${esc(e.action)}</td><td class="muted">${esc(e.detail || '')}</td></tr>`).join('')
+      : '<tr><td colspan="4" class="muted">Nothing recorded yet.</td></tr>';
+  } catch (e) { report(e); }
+}
+
+function renderRegs() {
+  const r = S.regs, s = r.summary, t = r.impact;
+  $('#regs').hidden = false;
+  $('#reg-acts').innerHTML = r.activities.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+  $('#ev-vo').innerHTML = '<option value="">None</option>' + r.variations.map(v => `<option value="${v.id}">${esc(v.number)} ${esc(v.title)}</option>`).join('');
+  const k = [
+    ['Approved variations', fmt.pkr(s.approved_value_pkr), s.approved_pct_of_boq != null ? `${fmt.num(s.approved_pct_of_boq, 1)}% of the BOQ` : `${s.by_status.approved} approved`],
+    ['Pending', fmt.pkr(s.pending_value_pkr), `${s.by_status.proposed + s.by_status.submitted} proposed or submitted`],
+    ['Time granted', `${fmt.num(r.extension_days)} days`, 'moves the recovery target'],
+  ];
+  if (t.available && r.events.length) k.push(['Events move completion', `${fmt.num(t.impact_all_days, 1)} days`, `indicative extension ${fmt.num(t.eot_indicative_days, 1)} days`]);
+  $('#reg-kpis').innerHTML = k.map(([a, v, sub]) => `<div class="kpi"><dt>${esc(a)}</dt><dd>${esc(v)}</dd><small>${esc(sub)}</small></div>`).join('');
+  $('#reg-notes').innerHTML = (t.available ? t.notes : (r.events.length ? [t.reason] : [])).map(n => `<p class="note warn">${esc(n)}</p>`).join('');
+  $('#vo-table tbody').innerHTML = r.variations.length ? r.variations.map(v => `<tr><td><b>${esc(v.number)}</b> ${esc(v.title)}${v.activities.length ? `<br><small class="muted">${esc(v.activities.join(', '))}</small>` : ''}</td>
+    <td><span class="tag${v.status === 'approved' ? '' : ' demo'}">${STATUS_LABEL[v.status]}</span></td><td class="n">${fmt.pkr(v.value_pkr)}</td>
+    <td class="n">${fmt.num(v.days_granted)} / ${fmt.num(v.days_claimed)}</td>
+    <td class="n"><button type="button" class="btn ghost sm" data-vo-edit="${v.id}">Edit</button><button type="button" class="btn ghost sm" data-vo-del="${v.id}" aria-label="Delete ${esc(v.number)}">Delete</button></td></tr>`).join('')
+    : '<tr><td colspan="5" class="muted">No variations recorded. Days are shown as granted / claimed.</td></tr>';
+  $('#vo-over').innerHTML = s.over_measured_uncovered.length ? `<p class="note warn">Measured beyond the BOQ quantity with no approved variation covering it: ${s.over_measured_uncovered.slice(0, 8).map(i => `${esc(i.no || '#' + i.n)} ${esc(i.desc.slice(0, 40))}`).join('; ')}. Extra work without a variation is the usual start of a cost dispute.</p>` : '';
+  const imp = Object.fromEntries((t.events || []).map(e => [e.id, e]));
+  $('#ev-table tbody').innerHTML = r.events.length ? r.events.map(e => {
+    const x = imp[e.id] || {};
+    const note = x.activity_complete ? 'activity already complete' : x.absorbed_days > 0 ? `${fmt.num(x.absorbed_days, 1)} d absorbed by float` : '';
+    return `<tr><td><b>${esc(e.title)}</b><br><small class="muted">${esc(e.activity)}, ${e.kind === 'hold' ? 'holds the start' : 'prolongs'}, ${RESP_LABEL[e.responsibility]}${e.days_granted ? `, ${fmt.num(e.days_granted)} d granted` : ''}</small></td>
+      <td class="n">${fmt.num(e.days)}</td><td class="n">${x.impact_days != null ? `${fmt.num(x.impact_days, 1)} d` : 'n/a'}${note ? `<br><small class="muted">${esc(note)}</small>` : ''}</td>
+      <td>${esc(e.notice_due)}</td>
+      <td class="n"><button type="button" class="btn ghost sm" data-ev-edit="${e.id}">Edit</button><button type="button" class="btn ghost sm" data-ev-del="${e.id}" aria-label="Delete ${esc(e.title)}">Delete</button></td></tr>`;
+  }).join('') : '<tr><td colspan="5" class="muted">No delay events recorded.</td></tr>';
+  $('#ev-summary').textContent = t.available && r.events.length
+    ? `From the status of ${t.status_date || 'the latest reading'}: completion moves from day ${fmt.num(t.unimpacted_finish_day)} to day ${fmt.num(t.impacted_finish_day)}${t.impacted_finish_date ? ` (${t.impacted_finish_date})` : ''}. Employer's events alone: ${fmt.num(t.compensable_indicative_days, 1)} days; with neutral events: ${fmt.num(t.eot_indicative_days, 1)} days; the contractor's own: ${fmt.num(t.contractor_days, 1)} days. Notices are due ${r.notice_days} days after each event.`
+    : '';
+  $('#ev-method').innerHTML = `<p>${esc(t.method || '')}</p><ul class="plain"><li><b>Prolongs</b>: the activity's remaining work grows by the delay. <b>Holds its start</b>: the activity cannot start before the event date plus the delay.</li><li><b>Float</b> absorbs part of a delay, so an event off the critical path may not move completion at all.</li><li><b>Indicative extension</b>: the employer's and neutral events together. Concurrent contractor delay is not deducted; that depends on the contract.</li></ul>`;
+  $$('#vo-table [data-vo-edit]').forEach(b => b.addEventListener('click', () => openVo(r.variations.find(v => v.id === Number(b.dataset.voEdit)))));
+  $$('#vo-table [data-vo-del]').forEach(b => b.addEventListener('click', () => regDelete('variations', b.dataset.voDel, 'this variation')));
+  $$('#ev-table [data-ev-edit]').forEach(b => b.addEventListener('click', () => openEv(r.events.find(e => e.id === Number(b.dataset.evEdit)))));
+  $$('#ev-table [data-ev-del]').forEach(b => b.addEventListener('click', () => regDelete('delay-events', b.dataset.evDel, 'this delay event')));
+}
+
+function itemNos(ns) {
+  const by = Object.fromEntries((S.regs.boq_items || []).map(i => [i.n, i.no]));
+  return ns.map(n => by[n] || `#${n}`).join('; ');
+}
+
+function openVo(v = null) {
+  $('#vo-form').hidden = false;
+  $('#vo-id').value = v?.id ?? '';
+  $('#vo-title').value = v?.title ?? ''; $('#vo-number').value = v?.number ?? '';
+  $('#vo-status').value = v?.status ?? 'proposed'; $('#vo-date').value = v?.date ?? '';
+  $('#vo-value').value = v?.value_pkr ?? ''; $('#vo-claimed').value = v?.days_claimed ?? ''; $('#vo-granted').value = v?.days_granted ?? '';
+  $('#vo-acts').value = (v?.activities || []).join('; '); $('#vo-items').value = itemNos(v?.boq_items || []);
+  $('#vo-ref').value = v?.reference ?? ''; $('#vo-note').value = v?.note ?? '';
+  $('#vo-title').focus();
+}
+
+function openEv(e = null) {
+  $('#ev-form').hidden = false;
+  $('#ev-id').value = e?.id ?? '';
+  $('#ev-title').value = e?.title ?? ''; $('#ev-activity').value = e?.activity ?? '';
+  $('#ev-kind').value = e?.kind ?? 'prolong'; $('#ev-days').value = e?.days ?? '';
+  $('#ev-date').value = e?.date ?? ''; $('#ev-resp').value = e?.responsibility ?? 'employer';
+  $('#ev-granted').value = e?.days_granted ?? ''; $('#ev-vo').value = e?.variation ?? ''; $('#ev-note').value = e?.note ?? '';
+  $('#ev-title').focus();
+}
+
+async function saveVo(ev) {
+  ev.preventDefault();
+  const num = id => $(id).value === '' ? null : Number($(id).value);
+  const byNo = {};
+  (S.regs.boq_items || []).forEach(i => { if (i.no && !(i.no in byNo)) byNo[i.no] = i.n; });
+  const items = ids($('#vo-items').value).map(x => x.startsWith('#') ? Number(x.slice(1)) : byNo[x]).filter(x => x != null);
+  const body = { title: $('#vo-title').value, number: $('#vo-number').value || null, status: $('#vo-status').value,
+    date: $('#vo-date').value || null, value_pkr: num('#vo-value') ?? 0, days_claimed: num('#vo-claimed') ?? 0,
+    days_granted: num('#vo-granted') ?? 0, activities: ids($('#vo-acts').value), boq_items: items,
+    reference: $('#vo-ref').value, note: $('#vo-note').value };
+  const id = $('#vo-id').value;
+  try {
+    S.regs = await api(`/projects/${S.project.id}/variations${id ? `/${id}` : ''}`, { method: id ? 'PATCH' : 'POST', body: JSON.stringify(body) });
+    $('#vo-form').hidden = true; $('#vo-form').reset();
+    renderRegs(); afterRegsChanged();
+    toast('Variation saved.', 'ok');
+  } catch (e) { report(e); }
+}
+
+async function saveEv(ev) {
+  ev.preventDefault();
+  const body = { title: $('#ev-title').value, activity: $('#ev-activity').value.trim(), kind: $('#ev-kind').value,
+    days: Number($('#ev-days').value), date: $('#ev-date').value || null, responsibility: $('#ev-resp').value,
+    days_granted: $('#ev-granted').value === '' ? 0 : Number($('#ev-granted').value),
+    variation: $('#ev-vo').value === '' ? null : Number($('#ev-vo').value), note: $('#ev-note').value };
+  const id = $('#ev-id').value;
+  try {
+    S.regs = await api(`/projects/${S.project.id}/delay-events${id ? `/${id}` : ''}`, { method: id ? 'PATCH' : 'POST', body: JSON.stringify(body) });
+    $('#ev-form').hidden = true; $('#ev-form').reset();
+    renderRegs(); afterRegsChanged();
+    toast('Delay event saved. Its impact on completion is worked out from the latest progress.', 'ok');
+  } catch (e) { report(e); }
+}
+
+async function regDelete(kind, id, what) {
+  if (!confirm(`Delete ${what}? The project history keeps a record that it existed.`)) return;
+  try { S.regs = await del(`/projects/${S.project.id}/${kind}/${id}`); renderRegs(); afterRegsChanged(); } catch (e) { report(e); }
+}
+
+function afterRegsChanged() {
+  loadAudit();
+  if (S.prediction) runRecovery();
+  loadSched();
+}
+
 // ------------------------------------------------------------------ schedule analysis and progress updates
 async function loadSched() {
   try {
-    S.sched = await api(`/projects/${S.project.id}/schedule-analysis`);
+    S.sched = await api(`/projects/${S.project.id}/schedule-analysis?basis=${$('#sched-basis-pick').value}`);
     renderSched();
   } catch (e) { $('#sched').hidden = true; report(e); }
 }
@@ -1335,7 +1615,7 @@ function renderSched() {
   if (!a) return;
   $('#sched').hidden = false;
   const st = a.status, cost = a.basis === 'cost', q = a.quality;
-  $('#sched-basis').textContent = `${q.activities} activities, ${fmt.num(a.planned_days)} planned days. Work is weighted by ${cost ? `budget cost (${fmt.pkr(a.bac)} in total)` : 'activity duration'}. This analysis does not use the machine-learning model.`;
+  $('#sched-basis').textContent = `${q.activities} activities, ${fmt.num(a.planned_days)} planned days. Work is weighted by ${cost ? `${a.cost_source === 'boq' ? 'BOQ amounts linked to the activities' : 'budget cost'} (${fmt.pkr(a.bac)} in total)` : a.basis === 'labour' ? `labour hours (${fmt.num(a.labour_hours)} in total)` : 'activity duration'}. This analysis does not use the machine-learning model.`;
   $('#sched-notes').innerHTML = a.notes.map(n => `<p class="note warn">${esc(n)}</p>`).join('');
   const k = [];
   if (st) {
@@ -1367,13 +1647,13 @@ function renderSched() {
   const h = a.history;
   $('#sched-trend').hidden = h.length < 2;
   if (h.length >= 2) C.indexTrend($('#sched-trend'), h);
-  $('#sched-updates tbody').innerHTML = h.length ? h.map(u => `<tr><td><b>${esc(u.as_of)}</b><br><small class="muted">${esc(u.file || '')}${u.compare?.revised ? ' <span class="tag demo">programme changed</span>' : ''}</small></td>
+  $('#sched-updates tbody').innerHTML = h.length ? h.map(u => `<tr><td><b>${esc(u.as_of)}</b><br><small class="muted">${esc(u.file || '')}${u.measured ? ` <span class="tag">measured ${fmt.num(u.measured.value_pct, 1)}% of BOQ</span>` : ''}${u.compare?.revised ? ' <span class="tag demo">programme changed</span>' : ''}</small></td>
     <td class="n">${fmt.num(u.elapsed_pct, 0)}%</td><td class="n">${fmt.num(u.ev_pct, 1)}%</td><td class="n">${fmt.num(u.spi, 2)}</td><td class="n">${u.cpi == null ? 'n/a' : fmt.num(u.cpi, 2)}</td>
     <td class="n"><button type="button" class="btn ghost sm" data-del="${u.index}" aria-label="Remove the update of ${esc(u.as_of)}">Remove</button></td></tr>`).join('')
     : '<tr><td colspan="6" class="muted">No progress update yet. The baseline alone gives the plan; an update gives SPI and CPI.</td></tr>';
   $$('#sched-updates [data-del]').forEach(b => b.addEventListener('click', () => removeUpdate(Number(b.dataset.del))));
   const sg = a.suggested_inputs;
-  $('#sched-suggest').innerHTML = sg ? `<p class="note"><span>The update of ${esc(sg.as_of)} sits at the ${sg.gate === 'G50' ? '50%' : '25%'} checkpoint: ${Object.entries(sg.inputs).map(([key, v]) => `${key.startsWith('spi') ? 'SPI' : 'CPI'} ${fmt.num(v, 2)}`).join(', ')}.</span><button type="button" class="btn ghost sm" id="sched-use">Use in the forecast</button></p>` : '';
+  $('#sched-suggest').innerHTML = sg ? `<p class="note"><span>The update of ${esc(sg.as_of)} sits at the ${sg.gate === 'G50' ? '50%' : '25%'} checkpoint: ${Object.entries(sg.inputs).map(([key, v]) => key.startsWith('cert') ? `measured value ${fmt.num(v, 1)}% of the BOQ` : `${key.startsWith('spi') ? 'SPI' : 'CPI'} ${fmt.num(v, 2)}`).join(', ')}.</span><button type="button" class="btn ghost sm" id="sched-use">Use in the forecast</button></p>` : '';
   if (sg) $('#sched-use').addEventListener('click', () => useSchedInputs(sg));
   $('#sched-method').innerHTML = `<ul class="plain">
     <li><b>Planned work</b>: CPM dates of the baseline. Early curve: every activity on its early dates. Late curve: on its late dates.</li>
@@ -1413,7 +1693,7 @@ function useSchedInputs(sg) {
   Object.entries(sg.inputs).forEach(([key, v]) => { const el = $(`#f-${key}`); if (el) el.value = String(v); });
   syncWhatIf();
   location.hash = '#assess';
-  toast('SPI and CPI from the schedule update are in the form. Check the other answers, then run the forecast.', 'ok');
+  toast('The figures from the update are in the form. Check the other answers, then run the forecast.', 'ok');
 }
 
 /** A thin meter under a figure: the value as a bar, its reference as a tick, and the gap between them in the
@@ -1571,6 +1851,20 @@ function wire() {
   $('#bim-demo').addEventListener('click', () => bimAction('/bim/demo', 'Demo BIM model connected to this project.'));
   $('#bim-demo-2').addEventListener('click', () => bimAction('/bim/demo', 'Demo BIM model connected to this project.'));
   $('#bim-disconnect').addEventListener('click', () => bimAction('/bim/disconnect', 'BIM model disconnected. Everything else keeps running on the baseline schedule.'));
+  $('#boq-file').addEventListener('change', e => uploadBoq(e.target));
+  $('#boq-accept').addEventListener('click', () => saveBoqLinks({}, true));
+  $('#boq-remove').addEventListener('click', removeBoq);
+  $('#boq-filter').addEventListener('change', renderBoqItems);
+  $('#sched-basis-pick').addEventListener('change', () => { if (S.project) loadSched(); });
+  $('#boq-asm').addEventListener('submit', saveBoqAssumptions);
+  $('#vo-new').addEventListener('click', () => openVo());
+  $('#vo-cancel').addEventListener('click', () => { $('#vo-form').hidden = true; });
+  $('#vo-form').addEventListener('submit', saveVo);
+  $('#ev-new').addEventListener('click', () => openEv());
+  $('#ev-cancel').addEventListener('click', () => { $('#ev-form').hidden = true; });
+  $('#ev-form').addEventListener('submit', saveEv);
+  $('#boq-template').addEventListener('click', downloadBoqTemplate);
+  $('#boq-meas-form').addEventListener('submit', submitMeasurement);
   $('#reset-sched').addEventListener('click', () => bimAction('/schedule/reset', 'Back on the demo baseline schedule.'));
   $('#wx-loc').addEventListener('change', () => { S.wxPinned = true; loadWeather(); });
   $('#wx-apply').addEventListener('change', () => { if (S.prediction) runRecovery(); });
@@ -1626,6 +1920,7 @@ async function init() {
   $('#ws-company').textContent = me.user.company_name;
   $('#foot-company').textContent = `Workspace: ${me.user.company_name}`;
   $('#ld').value = schema.optimizer.default_ld_per_day_pkr;
+  $('#overhead').value = schema.optimizer.overhead_per_day;
   $('#status').textContent = 'Connected';
   buildForm();
   renderClusterIdle();

@@ -175,7 +175,7 @@ Elements without `WBS_Code` fall back to the `ifc_storey` + `ifc_types` rules in
 **Your baseline schedule.**
 - **Primavera P6:** export the project as `.xer` and upload it on the Recovery sheet. REVIVE reads activities, durations, WBS and links.
   - Level-of-effort and WBS-summary activities are skipped.
-  - SS/FF/SF links are treated as finish-to-start and lags are ignored. The import report counts both.
+  - FS, SS, FF and SF links and their lags (negative lags = leads) are kept and used by CPM, the recovery LP and the Monte Carlo. The import report counts each link type, the lags and the leads; in the CSV layout a link is written `A03:SS+5`.
   - The import is saved as a CSV next to the upload so you can edit it.
   - Crash limits and crash costs are not in P6. Defaults from `config.yaml` are applied; calibrate them with your planner.
 - **CSV:** use the columns of `bim/schedule.csv`: `id, name, wbs, duration_days, predecessors, crash_max_days, crash_cost_per_day_pkr, crash_method, trade, ifc_storey, ifc_types, weather_sensitive`.

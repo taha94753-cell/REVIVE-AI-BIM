@@ -149,7 +149,7 @@ def schedule_update(acts, base, at: float, es: float, activity_pct: dict | None 
                                                              else _clamp((es - base["es"][a.id]) / d))
     remaining = {a.id: a.duration * (1 - pct[a.id]) for a in acts}
     active = {a.id for a in acts if pct[a.id] < 1.0 - 1e-9}
-    upd = cpm(acts, remaining, t0=at, active=active)
+    upd = cpm(acts, remaining, t0=at, active=active, done={a.id: a.duration * pct[a.id] for a in acts})
     return {"pct": pct, "remaining": remaining, "active": active, "cpm": upd,
             "finish": upd["finish"] if active else at}
 
@@ -239,11 +239,12 @@ def windows(curve, planned, points: list[dict]) -> tuple[list[dict], dict]:
     return out, {k: round(v, 1) for k, v in totals.items()}
 
 
-# ------------------------------------------------------------------ main entry
-def analyse(project: dict, live_project: dict | None = None, live_states: list[dict] | None = None,
-            ml_overrun_pct: float | None = None, today: date | None = None) -> dict:
-    """Current delay for a company project (call inside projects.scope(project) so its schedule is used)."""
-    today = today or date.today()
+_STATUS_KEYS = ('acts', 'base', 'planned', 'curve', 'inputs', 'contract_days', 'ratio', 'start', 'to_date', 'points', 'prog', 'last_upd', 'use_progress', 'status', 'status_date', 'source', 'at', 'es', 'act_pct', 'upd')
+
+
+def _status(project: dict, live_project: dict | None = None, live_states: list[dict] | None = None) -> dict:
+    """Where the project stands at the latest progress reading: the baseline, the status point and the
+    retained-logic update from it. {"unavailable": result} when there is no reading yet."""
     acts = load_schedule()
     base = cpm(acts)
     planned = float(base["finish"])
@@ -296,13 +297,25 @@ def analyse(project: dict, live_project: dict | None = None, live_states: list[d
         status = status_point(curve, planned, float(cp), _num(inputs.get(f"spi_{cp}")), _num(inputs.get(f"cert_{cp}")))
         status_date, source = (project.get("updated_at") or "")[:10], f"Saved assessment at {cp}% of contract time"
     if status is None:
-        return {"available": False, "planned_days": round(planned, 1),
+        return {"unavailable": {"available": False, "planned_days": round(planned, 1),
                 "reason": "No progress reading yet. Enter SPI (or value certified) on the Forecast sheet, "
-                          "start the live site link, or enter activity progress below."}
+                          "start the live site link, or enter activity progress below."}}
 
     at, es = status["at"], status["es"]
     act_pct = prog["activities"] if use_progress else None
     upd = schedule_update(acts, base, at, es, act_pct)
+    return {"acts": acts, "base": base, "planned": planned, "curve": curve, "inputs": inputs, "contract_days": contract_days, "ratio": ratio, "start": start, "to_date": to_date, "points": points, "prog": prog, "last_upd": last_upd, "use_progress": use_progress, "status": status, "status_date": status_date, "source": source, "at": at, "es": es, "act_pct": act_pct, "upd": upd}
+
+
+# ------------------------------------------------------------------ main entry
+def analyse(project: dict, live_project: dict | None = None, live_states: list[dict] | None = None,
+            ml_overrun_pct: float | None = None, today: date | None = None) -> dict:
+    """Current delay for a company project (call inside projects.scope(project) so its schedule is used)."""
+    today = today or date.today()
+    ctx = _status(project, live_project, live_states)
+    if "unavailable" in ctx:
+        return ctx["unavailable"]
+    (acts, base, planned, curve, inputs, contract_days, ratio, start, to_date, points, prog, last_upd, use_progress, status, status_date, source, at, es, act_pct, upd) = (ctx[k] for k in _STATUS_KEYS)
     delay_days = round(upd["finish"] - planned, 1)
     rows = activity_rows(acts, base, at, upd["pct"], upd)
     driving = [r for r in rows if r["critical"] and r["late"]]
@@ -377,4 +390,93 @@ def analyse(project: dict, live_project: dict | None = None, live_states: list[d
         "schedule_activities": len(acts),
         "method": "Earned Schedule (Lipke 2003) on the duration-weighted baseline, retained-logic CPM update from the "
                   "status date, and contemporaneous windows over the site updates. Indicative, not a forensic analysis.",
+    }
+
+
+# ------------------------------------------------------------------ time impact analysis (delay events)
+def time_impact(project: dict, events: list[dict], live_project: dict | None = None,
+                live_states: list[dict] | None = None) -> dict:
+    """Prospective time impact analysis on the latest progress update (call inside projects.scope(project)).
+
+    The unimpacted network is the retained-logic update from the status date, the same one the current
+    delay uses. Each event is put into it on its own, then all of them together, and the change in the
+    completion date is the event's impact:
+      * "prolong": the activity's remaining duration grows by the delay days;
+      * "hold": the activity cannot start before the event day plus the delay (a fragment ahead of it).
+    An event dated before the status date is taken as starting at the status date (its earlier effect is
+    already in the progress). Float absorbs part of a delay, so impact can be smaller than the days.
+    The indicative extension of time is the impact of the employer's and neutral events together.
+    Concurrent contractor delay is not deducted. Indicative, not a forensic analysis.
+    """
+    from dataclasses import replace as _replace
+    from .scheduling import Activity
+
+    ctx = _status(project, live_project, live_states)
+    if "unavailable" in ctx:
+        return {"available": False, "reason": ctx["unavailable"]["reason"], "events": []}
+    acts, at, upd, planned = ctx["acts"], ctx["at"], ctx["upd"], ctx["planned"]
+    start, ratio, to_date = ctx["start"], ctx["ratio"], ctx["to_date"]
+    done = {a.id: a.duration * upd["pct"][a.id] for a in acts}
+    tf = upd["cpm"]["tf"]
+    unimpacted = upd["finish"]
+
+    def day_of(e) -> float:
+        if start is None or not e.get("date"):
+            return at
+        return max(at, (date.fromisoformat(e["date"]) - start).days / (ratio or 1.0))
+
+    def run(evs: list[dict]) -> float:
+        rem, active, extra = dict(upd["remaining"]), set(upd["active"]), []
+        net = list(acts)
+        for k, e in enumerate(evs):
+            if e["activity"] not in active:
+                continue
+            if e.get("kind") == "hold":
+                fid = f"__event{k}"
+                rem[fid] = max(0.0, day_of(e) - at) + float(e["days"])
+                active.add(fid)
+                extra.append(Activity(fid, e["title"], fid, rem[fid]))
+                net = [_replace(a, preds=a.preds + [fid]) if a.id == e["activity"] else a for a in net]
+            else:
+                rem[e["activity"]] += float(e["days"])
+        return cpm(extra + net, rem, t0=at, active=active, done=done)["finish"] if active else at
+
+    rows = []
+    for e in events:
+        live = e["activity"] in upd["active"]
+        fin = run([e])
+        rows.append({"id": e.get("id"), "title": e["title"], "activity": e["activity"], "days": e["days"],
+                     "kind": e.get("kind", "prolong"), "responsibility": e["responsibility"],
+                     "date": e.get("date"), "notice_due": e.get("notice_due"),
+                     "impact_days": round(fin - unimpacted, 1) if live else 0.0,
+                     "float_before_days": round(tf.get(e["activity"], 0.0), 1) if live else None,
+                     "absorbed_days": round(max(0.0, float(e["days"]) - (fin - unimpacted)), 1) if live else None,
+                     "activity_complete": not live,
+                     "before_status_date": bool(start and e.get("date") and
+                                                (date.fromisoformat(e["date"]) - start).days / (ratio or 1.0) < at)})
+    by = lambda who: [e for e in events if e["responsibility"] in who]
+    together = run(events) - unimpacted if events else 0.0
+    excusable = run(by(("employer", "neutral"))) - unimpacted if by(("employer", "neutral")) else 0.0
+    compensable = run(by(("employer",))) - unimpacted if by(("employer",)) else 0.0
+    own = run(by(("contractor",))) - unimpacted if by(("contractor",)) else 0.0
+    notes = []
+    if own > 0 and excusable > 0:
+        notes.append("Employer and contractor events both move the finish. Concurrent delay is not deducted here; "
+                     "how it is shared depends on the contract and needs a planner's review.")
+    if any(r["before_status_date"] for r in rows):
+        notes.append("Events dated before the status date are taken from the status date: their earlier effect "
+                     "is already in the progress. Upload a progress update before each event for a cleaner analysis.")
+    if any(r["activity_complete"] for r in rows):
+        notes.append("Some events hit activities already complete at the status date, so they have no impact here.")
+    return {
+        "available": True, "status_date": ctx["status_date"], "source": ctx["source"],
+        "unimpacted_finish_day": round(unimpacted, 1), "planned_finish_day": round(planned, 1),
+        "impacted_finish_day": round(unimpacted + together, 1),
+        "unimpacted_finish_date": to_date(unimpacted), "impacted_finish_date": to_date(unimpacted + together),
+        "impact_all_days": round(together, 1), "eot_indicative_days": round(excusable, 1),
+        "compensable_indicative_days": round(compensable, 1), "contractor_days": round(own, 1),
+        "events": rows, "notes": notes,
+        "method": "Prospective time impact analysis on the retained-logic update from the latest status date: each "
+                  "event is inserted (prolonging the activity or holding its start) and the network re-run. "
+                  "Indicative, not forensic (SCL Protocol 2017 / AACE 52R-06 describe the full method).",
     }

@@ -36,7 +36,7 @@ def impact(optimisation: dict, quantities: dict, rework_label: str | None = None
     co2_diesel_t = diesel * s["ef_diesel_kgco2_per_l"] / 1000
     overhead = days * s["site_overhead_pkr_per_day"]
     ld_avoided = (optimisation.get("ld_before_pkr", 0) - optimisation.get("ld_after_pkr", 0)) if ok else 0
-    crash = optimisation.get("crash_cost_pkr", 0) if ok else 0
+    crash = optimisation.get("recovery_cost_pkr", optimisation.get("crash_cost_pkr", 0)) if ok else 0
 
     has_bim = bool(quantities) and "concrete_m3" in (quantities or {})
     concrete_m3 = float(quantities.get("concrete_m3", 0) or 0) if has_bim else None

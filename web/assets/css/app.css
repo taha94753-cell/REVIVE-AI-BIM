@@ -1012,7 +1012,16 @@ body.site{background:#061430}
 #sched{margin-top:28px}
 .sched-head{margin:0 0 14px}
 .sched-head h3{margin:0 0 4px}
+.sched-basis-pick{display:inline-flex;align-items:center;gap:8px;font-size:14px;margin-top:8px}
+.sched-basis-pick select{width:auto}
 #sched .dl-kpis{margin-bottom:22px}
+#boq{margin-bottom:24px}
+#boq .twin-actions{margin:12px 0 16px}
+#boq .dl-kpis,#reg-kpis{grid-template-columns:repeat(4,1fr);margin-bottom:16px}
+@media (max-width:760px){#boq .dl-kpis,#reg-kpis{grid-template-columns:1fr 1fr}}
+#boq-items input{width:100%;min-width:160px}
+#boq-shares input{width:96px;text-align:right}
+#boq-prem{max-width:140px}
 #sched-updates td .btn{padding:2px 10px}
 #sched-suggest .note{margin:12px 0 0;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .q-ok{color:var(--go)}

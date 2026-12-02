@@ -154,7 +154,7 @@ Every factor is in config.yaml and marked VERIFY.
 - **P6 import** (`schedule_import.py`) reads the TASK, TASKPRED and PROJWBS tables of an `.xer` export.
   - Durations are `target_drtn_hr_cnt / hours_per_day`.
   - LOE and WBS-summary tasks are skipped.
-  - Non-FS links are treated as FS and lags are ignored (both counted in the report).
+  - FS/SS/FF/SF links and lags are kept (`Activity.rel`; `scheduling.start_bound`/`finish_bound`); MS Project percentage lags are set to zero and counted.
   - Crash data uses defaults that must be calibrated.
 
 ## 13. Live weather

@@ -3,6 +3,7 @@
 numpy>=1.26
 pandas>=2.1
 openpyxl>=3.1
+xlrd>=2.0.1           # legacy .xls bills of quantities
 pyyaml>=6.0
 scikit-learn>=1.4
 xgboost>=2.0,<4

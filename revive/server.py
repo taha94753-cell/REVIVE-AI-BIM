@@ -26,7 +26,7 @@ import secrets
 import shutil
 import time
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -179,6 +179,16 @@ def header_project(request: Request, user: dict, required: bool = False) -> dict
     return p
 
 
+def _audit(user: dict, p: dict | None, action: str, detail: str = "") -> None:
+    """Append to the project's audit trail (who changed what, and when). Never fails the request."""
+    if not p:
+        return
+    try:
+        projects.log(user["company_id"], p["id"], user, action, detail)
+    except Exception:
+        log.exception("audit log write failed")
+
+
 def own_project(user: dict, pid: int) -> dict:
     p = projects.get(user["company_id"], pid)
     if not p:
@@ -274,6 +284,7 @@ class RecoveryRequest(BaseModel):
     rework: Annotated[str, Field(max_length=60)] | None = None
     elapsed_pct: Annotated[float, Field(ge=0, le=100)] | None = None
     weather_lost_offsets: Annotated[list[Annotated[int, Field(ge=0, le=31)]], Field(max_length=40)] | None = None
+    overhead_per_day: Annotated[float, Field(ge=0, le=1e10)] | None = None
 
 
 class ExportRequest(RecoveryRequest):
@@ -563,12 +574,17 @@ def team_remove(uid: int, admin: Admin):
 
 
 # ------------------------------------------------------------------ model (signed-in users)
+def _opt_settings() -> dict:
+    from .optimizer import settings
+    return settings()
+
+
 @app.get("/api/schema")
 def schema(user: User):
     cfg = load_config()
     return ok({**public_schema(cfg["gates"], cfg["training"].get("feature_set", "all")), "risk_bands": cfg["risk_bands"],
                "high_risk_threshold_pct": cfg["training"]["high_risk_threshold_pct"],
-               "optimizer": cfg["optimizer"], "app": cfg["app"],
+               "optimizer": {**cfg["optimizer"], "overhead_per_day": _opt_settings()["overhead_per_day"]}, "app": cfg["app"],
                "delay_bands": (cfg.get("delay") or {}).get("bands") or delay.DEFAULT_BANDS})
 
 
@@ -634,9 +650,14 @@ def predict(req: PredictRequest, user: User):
 def recovery(req: RecoveryRequest, request: Request, user: User):
     throttle(f"recovery:{user['id']}", limit("recovery_per_min", 240), 60)
     p = header_project(request, user)
+    ext = 0.0
+    if p:
+        from .registers import extension_days
+        sd = projects.schedule_data(user["company_id"], p["id"])
+        ext = extension_days(sd["variations"], sd["delay_events"])
     try:
         with projects.scope(p):
-            return ok(run_recovery(**req.model_dump()))
+            return ok(run_recovery(**req.model_dump(), extension_days=ext))
     except ValueError as exc:
         raise HTTPException(400, f"Recovery planning failed: {exc}") from exc
     except Exception as exc:
@@ -724,7 +745,11 @@ async def _receive_upload(file: UploadFile, kind: str, dest_dir: Path) -> Path:
             raise HTTPException(400, "This is not a Primavera P6 .xer export.")
         if kind == "mspdi" and b"<Project" not in head:
             raise HTTPException(400, "This is not an MS Project XML file. In MS Project use File > Save As > XML.")
-        if b"\x00" in head and kind != "ifc":
+        if kind == "xlsx" and not head.startswith(b"PK\x03\x04"):
+            raise HTTPException(400, "This is not an Excel .xlsx workbook. Save the BOQ as .xlsx (or .csv) and upload it again.")
+        if kind == "xls" and not head.startswith(b"\xd0\xcf\x11\xe0"):
+            raise HTTPException(400, "This is not an Excel .xls workbook. Save the BOQ as .xlsx (or .csv) and upload it again.")
+        if b"\x00" in head and kind not in ("ifc", "xlsx", "xls"):
             raise HTTPException(400, "This does not look like a text schedule file.")
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -754,6 +779,7 @@ async def upload_ifc(request: Request, user: User, file: UploadFile = File(...))
     dest = projects.store_upload(user["company_id"], p["id"], "ifc", tmp, "model.ifc")
     forget(dest)
     p = projects.update(user["company_id"], p["id"], ifc_mode="file", ifc_file=str(dest))
+    _audit(user, p, "IFC model uploaded", file.filename or "model.ifc")
     with projects.scope(p):
         return ok(await run_in_threadpool(_bim_summary_now))
 
@@ -792,6 +818,9 @@ async def upload_schedule(request: Request, user: User, file: UploadFile = File(
         log.exception("could not read cost/resource loading from the baseline")
         loading = None
     projects.set_schedule_data(user["company_id"], p["id"], loading=loading, schedule_updates=None)
+    _relink_boq(user["company_id"], p)
+    _audit(user, p, "Baseline schedule uploaded", f"{file.filename}: {report.get('activities')} activities, "
+           f"{report.get('format')}")
     with projects.scope(p):
         summary = await run_in_threadpool(_bim_summary_now)
     summary["import_report"] = report
@@ -804,6 +833,10 @@ def _project_files(request: Request, user: dict, **fields) -> JSONResponse:
         fields["progress"] = None             # progress was entered against the old schedule
         projects.set_schedule_data(user["company_id"], p["id"], loading=None, schedule_updates=None)
     p = projects.update(user["company_id"], p["id"], **fields)
+    if "schedule_file" in fields:
+        _relink_boq(user["company_id"], p)
+    _audit(user, p, "Schedule reset to the demo" if fields.get("schedule_file", "keep") is None else "BIM model changed",
+           ", ".join(f"{k}={v}" for k, v in fields.items() if k in ("ifc_mode",)))
     with projects.scope(p):
         return ok(_bim_summary_now())
 
@@ -935,6 +968,7 @@ def create_project(req: ProjectBody, user: User):
                             start_date=req.start_date, details=req.details, inputs=req.inputs, gate=req.gate)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    _audit(user, p, "Project created", p["name"])
     return ok(_project_public(user, p))
 
 
@@ -960,6 +994,7 @@ def patch_project(pid: int, req: ProjectBody, user: User):
         p = projects.update(user["company_id"], pid, **body)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    _audit(user, p, "Project details edited", ", ".join(sorted(body)))
     return ok(_project_public(user, p))
 
 
@@ -993,6 +1028,8 @@ def project_evidence(pid: int, user: User):
     pack = build_pack(company=user.get("company_name") or "", prepared_by=user.get("name") or user.get("email") or "",
                       project=p, delay_result=d, live_project=live.get_project(lid) if lid else None,
                       assessment=store.latest_for_project(user["company_id"], p["id"]), prediction=pred)
+    r = _registers(user["company_id"], p)
+    pack["claims"] = {k: r[k] for k in ("variations", "summary", "events", "impact", "extension_days", "notice_days")}
     return ok(pack)
 
 
@@ -1017,23 +1054,26 @@ def set_progress(pid: int, req: ProgressBody, user: User):
         ids = {a.id for a in load_schedule()}
     prog = projects.clean_progress(ids, req.model_dump())
     p = projects.update(user["company_id"], pid, progress=prog)
+    _audit(user, p, "Activity progress entered" if prog else "Activity progress cleared",
+           f"{len((prog or {}).get('activities') or {})} activities, status date {(prog or {}).get('as_of') or '-'}")
     return ok(_delay_for(user["company_id"], p, full=True))
 
 
 # ---- schedule analysis and progress updates (the baseline stays fixed; updates are dated snapshots)
-def _schedule_analysis(cid: int, p: dict) -> dict:
+def _schedule_analysis(cid: int, p: dict, basis: str | None = None) -> dict:
     from . import schedule_analysis
     with projects.scope(p):
         acts = load_schedule()
-        return schedule_analysis.analyse({**p, **projects.schedule_data(cid, p["id"])}, acts)
+        return schedule_analysis.analyse({**p, **projects.schedule_data(cid, p["id"])}, acts, basis)
 
 
 @app.get("/api/projects/{pid}/schedule-analysis")
-def project_schedule_analysis(pid: int, user: User):
+def project_schedule_analysis(pid: int, user: User,
+                              basis: Literal["auto", "cost", "labour", "duration"] | None = None):
     """S-curves, earned value at each update, resources, cash flow and schedule quality. Never uses the ML model."""
     p = own_project(user, pid)
     try:
-        return ok(_schedule_analysis(user["company_id"], p))
+        return ok(_schedule_analysis(user["company_id"], p, basis))
     except ValueError as exc:
         raise HTTPException(400, f"Schedule analysis failed: {exc}") from exc
 
@@ -1084,6 +1124,7 @@ async def project_schedule_update(pid: int, user: User, file: UploadFile = File(
     updates = sorted(updates, key=lambda u: u.get("as_of") or "")[-sa.MAX_UPDATES:]
     projects.set_schedule_data(cid, p["id"], schedule_updates=updates)
     p = projects.update(cid, p["id"], progress=sa.progress_from(updates[-1]))
+    _audit(user, p, "Progress update uploaded", f"{file.filename}, status date {status_date}")
     return ok(_schedule_analysis(cid, p))
 
 
@@ -1095,10 +1136,354 @@ def project_schedule_update_delete(pid: int, index: int, user: User):
     updates = projects.schedule_data(cid, p["id"])["schedule_updates"]
     if not 0 <= index < len(updates):
         raise HTTPException(404, "Update not found.")
-    updates.pop(index)
+    gone = updates.pop(index)
     projects.set_schedule_data(cid, p["id"], schedule_updates=updates)
+    _audit(user, p, "Progress update removed", f"status date {gone.get('as_of')}, {gone.get('file') or ''}")
     p = projects.update(cid, p["id"], progress=sa.progress_from(updates[-1]) if updates else None)
     return ok(_schedule_analysis(cid, p))
+
+
+# ---- bill of quantities: budgets for cost-weighted progress, crash costs for the recovery plan (boq.py)
+class BoqLinks(BaseModel):
+    links: Annotated[dict[Annotated[str, Field(max_length=6)], Annotated[list[Annotated[str, Field(max_length=40)]],
+                     Field(max_length=20)]], Field(max_length=5000)] = {}
+    accept_suggestions: bool = False
+
+
+def _boq_public(cid: int, p: dict) -> dict:
+    from . import boq
+    with projects.scope(p):
+        acts = load_schedule()
+    return boq.public(projects.schedule_data(cid, p["id"])["boq"], acts)
+
+
+def _relink_boq(cid: int, p: dict) -> None:
+    """After a new baseline: links to activities that are gone are suggested afresh (and must be accepted again)."""
+    from . import boq
+    data = projects.schedule_data(cid, p["id"])["boq"]
+    if not data:
+        return
+    with projects.scope({**p, "id": None}):    # the plain schedule, without the BOQ overlay
+        acts = load_schedule()
+    boq.suggest(data["items"], acts)
+    projects.set_schedule_data(cid, p["id"], boq=data)
+
+
+@app.get("/api/projects/{pid}/boq")
+def project_boq(pid: int, user: User):
+    p = own_project(user, pid)
+    return ok(_boq_public(user["company_id"], p))
+
+
+@app.post("/api/projects/{pid}/boq")
+async def project_boq_upload(pid: int, user: User, file: UploadFile = File(...)):
+    """Read a priced BOQ (.xlsx or .csv) and suggest which activity each item belongs to."""
+    from . import boq
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    name = (file.filename or "").lower()
+    if not name.endswith((".xlsx", ".xlsm", ".xls", ".csv")):
+        raise HTTPException(400, "Upload the priced BOQ as an Excel workbook (.xlsx or .xls) or a .csv file.")
+    throttle(f"upload:{user['id']}", 20, 600)
+    kind = "schedule" if name.endswith(".csv") else "xls" if name.endswith(".xls") else "xlsx"
+    tmp = await _receive_upload(file, kind, workspace_dir(cid, p["id"]))
+    old = projects.schedule_data(cid, p["id"])["boq"]
+    try:
+        data = await run_in_threadpool(boq.read_boq, tmp, file.filename or "boq")
+        if old and old.get("assumptions"):
+            data["assumptions"] = old["assumptions"]      # the contract's figures outlive a re-issued BOQ
+    except Exception as exc:
+        msg = str(exc) if isinstance(exc, ValueError) else "the workbook could not be read"
+        raise HTTPException(400, f"BOQ rejected: {msg[:300]}") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+    with projects.scope({**p, "id": None}):
+        acts = load_schedule()
+    boq.suggest(data["items"], acts)
+    projects.set_schedule_data(cid, p["id"], boq=data)
+    _audit(user, p, "BOQ uploaded", f"{data['file']}: {data['report']['items']} items, "
+           f"PKR {data['report']['total_amount']:,.0f}")
+    return ok(_boq_public(cid, p))
+
+
+@app.post("/api/projects/{pid}/boq/links")
+def project_boq_links(pid: int, req: BoqLinks, user: User):
+    """Link items to activities by hand ({item: [activity ids]}, [] unlinks) and/or accept every suggestion."""
+    from . import boq
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    data = projects.schedule_data(cid, p["id"])["boq"]
+    if not data:
+        raise HTTPException(404, "No BOQ for this project yet.")
+    with projects.scope({**p, "id": None}):
+        ids = {a.id for a in load_schedule()}
+    try:
+        boq.set_links(data["items"], req.links, ids)
+    except ValueError as exc:
+        raise HTTPException(400, "Bad item number.") from exc
+    accepted = boq.accept_suggestions(data["items"]) if req.accept_suggestions else 0
+    projects.set_schedule_data(cid, p["id"], boq=data)
+    _audit(user, p, "BOQ links changed", f"{len(req.links)} items linked by hand, {accepted} suggestions accepted")
+    return ok(_boq_public(cid, p))
+
+
+class BoqAssumptions(BaseModel):
+    acceleration_premium_pct: Annotated[float, Field(ge=0, le=300)] | None = None
+    labour_plant_share_pct: Annotated[dict[Annotated[str, Field(max_length=40)],
+                                           Annotated[float, Field(ge=0, le=100)] | None], Field(max_length=60)] = {}
+
+
+@app.post("/api/projects/{pid}/boq/assumptions")
+def project_boq_assumptions(pid: int, req: BoqAssumptions, user: User):
+    """The contract's own acceleration premium and labour-and-plant shares (null for a trade = back to the default)."""
+    from . import boq
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    data = projects.schedule_data(cid, p["id"])["boq"]
+    if not data:
+        raise HTTPException(404, "No BOQ for this project yet.")
+    prem = None if req.acceleration_premium_pct is None else req.acceleration_premium_pct / 100.0
+    boq.set_assumptions(data, prem, {k: (None if v is None else v / 100.0) for k, v in req.labour_plant_share_pct.items()})
+    projects.set_schedule_data(cid, p["id"], boq=data)
+    _audit(user, p, "Crash cost assumptions changed",
+           ", ".join([f"premium {req.acceleration_premium_pct:g}%"] if req.acceleration_premium_pct is not None else [])
+           + "; ".join(f" {k} {v if v is not None else 'default'}%" for k, v in req.labour_plant_share_pct.items()))
+    return ok(_boq_public(cid, p))
+
+
+@app.get("/api/projects/{pid}/boq/measurement-template")
+def project_boq_template(pid: int, user: User):
+    """The BOQ as a CSV measurement sheet: fill "Qty to date" and upload it back."""
+    from . import boq
+    p = own_project(user, pid)
+    data = projects.schedule_data(user["company_id"], p["id"])["boq"]
+    if not data:
+        raise HTTPException(404, "No BOQ for this project yet.")
+    return Response(boq.template_csv(data), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="revive_measurement.csv"'})
+
+
+@app.post("/api/projects/{pid}/boq/measurement")
+async def project_boq_measurement(pid: int, user: User, file: UploadFile = File(...),
+                                  as_of: Annotated[str | None, Form(max_length=10)] = None,
+                                  elapsed_pct: Annotated[float | None, Form(ge=0, le=300)] = None):
+    """Measured quantities to date -> % complete per activity, kept as a dated progress update (never a CPI)."""
+    from . import boq
+    from . import schedule_analysis as sa
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    sd = projects.schedule_data(cid, p["id"])
+    if not sd["boq"]:
+        raise HTTPException(404, "No BOQ for this project yet.")
+    name = (file.filename or "").lower()
+    if not name.endswith((".xlsx", ".xlsm", ".xls", ".csv")):
+        raise HTTPException(400, "Upload the measurement as an Excel workbook (.xlsx or .xls) or a .csv file.")
+    throttle(f"upload:{user['id']}", 20, 600)
+    kind = "schedule" if name.endswith(".csv") else "xls" if name.endswith(".xls") else "xlsx"
+    tmp = await _receive_upload(file, kind, workspace_dir(cid, p["id"]))
+    try:
+        meas = await run_in_threadpool(boq.read_measurement, tmp, file.filename or "measurement", sd["boq"])
+    except Exception as exc:
+        msg = str(exc) if isinstance(exc, ValueError) else "the file could not be read"
+        raise HTTPException(400, f"Measurement rejected: {msg[:300]}") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+    with projects.scope(p):
+        acts = load_schedule()
+        base = cpm(acts)
+    prog = boq.measured_progress(sd["boq"], meas["done"], acts, base["es"])
+    if not prog["pct"]:
+        raise HTTPException(400, "No measured item is linked to a schedule activity yet. Link the BOQ items first.")
+    status_date = projects.clean_date(as_of) or date.today().isoformat()
+    elapsed = elapsed_pct if elapsed_pct is not None else sa.elapsed_pct(p, status_date, sd["loading"], None, base["finish"])
+    if elapsed is None:
+        raise HTTPException(400, "The share of contract time elapsed could not be worked out. Enter it with the upload, "
+                                 "or set the project's start date and contract duration.")
+    snap = {"as_of": status_date, "elapsed_pct": round(float(elapsed), 1),
+            "uploaded_at": datetime.now().isoformat(timespec="seconds"), "file": (file.filename or "measurement")[:120],
+            "format": "BOQ measurement", "pct": prog["pct"], "actual": {}, "compare": sa.compare(acts, acts),
+            "measured": {k: prog[k] for k in ("value", "boq_total", "value_pct", "unmeasured")} | {"report": meas["report"]}}
+    updates = [u for u in sd["schedule_updates"] if u.get("as_of") != status_date] + [snap]   # one update per status date
+    updates = sorted(updates, key=lambda u: u.get("as_of") or "")[-sa.MAX_UPDATES:]
+    projects.set_schedule_data(cid, p["id"], schedule_updates=updates)
+    p = projects.update(cid, p["id"], progress=sa.progress_from(updates[-1]))
+    _audit(user, p, "BOQ measurement uploaded", f"{file.filename}, status date {status_date}: "
+           f"{meas['report']['matched']} items, {prog['value_pct']}% of the BOQ")
+    return ok(_schedule_analysis(cid, p))
+
+
+@app.delete("/api/projects/{pid}/boq")
+def project_boq_delete(pid: int, user: User):
+    p = own_project(user, pid)
+    projects.set_schedule_data(user["company_id"], p["id"], boq=None)
+    _audit(user, p, "BOQ removed")
+    return ok({"loaded": False})
+
+
+# ---- variations register, delay events (time impact analysis) and the audit trail (registers.py)
+class VariationBody(BaseModel):
+    title: Annotated[str, Field(max_length=160)] | None = None
+    number: Annotated[str, Field(max_length=20)] | None = None
+    status: Literal["proposed", "submitted", "approved", "rejected"] | None = None
+    value_pkr: Annotated[float, Field(ge=-1e13, le=1e13)] | None = None
+    days_claimed: Annotated[float, Field(ge=0, le=3650)] | None = None
+    days_granted: Annotated[float, Field(ge=0, le=3650)] | None = None
+    activities: Annotated[list[Annotated[str, Field(max_length=40)]], Field(max_length=30)] | None = None
+    boq_items: Annotated[list[int], Field(max_length=100)] | None = None
+    reference: Annotated[str, Field(max_length=80)] | None = None
+    note: Annotated[str, Field(max_length=600)] | None = None
+    date: Annotated[str, Field(max_length=10)] | None = None
+
+
+class EventBody(BaseModel):
+    title: Annotated[str, Field(max_length=160)] | None = None
+    activity: Annotated[str, Field(max_length=40)] | None = None
+    kind: Literal["prolong", "hold"] | None = None
+    responsibility: Literal["employer", "contractor", "neutral"] | None = None
+    days: Annotated[float, Field(gt=0, le=3650)] | None = None
+    days_granted: Annotated[float, Field(ge=0, le=3650)] | None = None
+    variation: int | None = None
+    note: Annotated[str, Field(max_length=600)] | None = None
+    date: Annotated[str, Field(max_length=10)] | None = None
+
+
+def _ids(p: dict) -> set[str]:
+    with projects.scope(p):
+        return {a.id for a in load_schedule()}
+
+
+def _registers(cid: int, p: dict) -> dict:
+    from . import registers
+    sd = projects.schedule_data(cid, p["id"])
+    lid = live.for_project(cid, p["id"])
+    lp = live.get_project(lid) if lid else None
+    sts = live.states(lid) if lid else None
+    with projects.scope(p):
+        tia = delay.time_impact(p, sd["delay_events"], lp, sts)
+        names = {a.id: a.name for a in load_schedule()}
+    return {"variations": sd["variations"], "summary": registers.summary(sd["variations"], sd["boq"], sd["schedule_updates"]),
+            "events": sd["delay_events"], "impact": tia, "extension_days": registers.extension_days(sd["variations"], sd["delay_events"]),
+            "activities": [{"id": i, "name": n} for i, n in names.items()],
+            "boq_items": [{"n": i["n"], "no": i["no"], "desc": i["desc"][:80]} for i in (sd["boq"] or {}).get("items") or []][:2000],
+            "notice_days": registers.notice_days(), "statuses": registers.STATUSES,
+            "responsibility": registers.RESPONSIBILITY, "kinds": registers.KINDS}
+
+
+@app.get("/api/projects/{pid}/registers")
+def project_registers(pid: int, user: User):
+    """Variations, delay events with their time impact, and what has been granted so far."""
+    p = own_project(user, pid)
+    return ok(_registers(user["company_id"], p))
+
+
+@app.post("/api/projects/{pid}/variations")
+def variation_add(pid: int, req: VariationBody, user: User):
+    from . import registers
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    sd = projects.schedule_data(cid, p["id"])
+    items = {i["n"] for i in (sd["boq"] or {}).get("items") or []}
+    try:
+        v = registers.add_variation(sd["variations"], registers.clean_variation(req.model_dump(exclude_none=True), _ids(p), items))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    projects.set_schedule_data(cid, p["id"], variations=sd["variations"])
+    _audit(user, p, "Variation added", f"{v['number']} {v['title']}: {v['status']}, PKR {v['value_pkr']:,.0f}")
+    return ok(_registers(cid, p))
+
+
+@app.patch("/api/projects/{pid}/variations/{vid}")
+def variation_edit(pid: int, vid: int, req: VariationBody, user: User):
+    from . import registers
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    sd = projects.schedule_data(cid, p["id"])
+    row = next((v for v in sd["variations"] if v.get("id") == vid), None)
+    if row is None:
+        raise HTTPException(404, "Variation not found.")
+    items = {i["n"] for i in (sd["boq"] or {}).get("items") or []}
+    was = row.get("status")
+    try:
+        row.update(registers.clean_variation(req.model_dump(exclude_unset=True), _ids(p), items, existing=row))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    projects.set_schedule_data(cid, p["id"], variations=sd["variations"])
+    _audit(user, p, "Variation edited", f"{row['number']}: {was} -> {row['status']}, PKR {row['value_pkr']:,.0f}, "
+           f"{row['days_granted']:g} days granted")
+    return ok(_registers(cid, p))
+
+
+@app.delete("/api/projects/{pid}/variations/{vid}")
+def variation_delete(pid: int, vid: int, user: User):
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    sd = projects.schedule_data(cid, p["id"])
+    row = next((v for v in sd["variations"] if v.get("id") == vid), None)
+    if row is None:
+        raise HTTPException(404, "Variation not found.")
+    sd["variations"].remove(row)
+    for e in sd["delay_events"]:
+        if e.get("variation") == vid:
+            e["variation"] = None
+    projects.set_schedule_data(cid, p["id"], variations=sd["variations"], delay_events=sd["delay_events"])
+    _audit(user, p, "Variation deleted", f"{row['number']} {row['title']}")
+    return ok(_registers(cid, p))
+
+
+@app.post("/api/projects/{pid}/delay-events")
+def event_add(pid: int, req: EventBody, user: User):
+    from . import registers
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    sd = projects.schedule_data(cid, p["id"])
+    vos = {v["id"] for v in sd["variations"]}
+    try:
+        e = registers.add_event(sd["delay_events"], registers.clean_event(req.model_dump(exclude_none=True), _ids(p), vos))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    projects.set_schedule_data(cid, p["id"], delay_events=sd["delay_events"])
+    _audit(user, p, "Delay event added", f"{e['title']}: {e['days']:g} days on {e['activity']}, {e['responsibility']}")
+    return ok(_registers(cid, p))
+
+
+@app.patch("/api/projects/{pid}/delay-events/{eid}")
+def event_edit(pid: int, eid: int, req: EventBody, user: User):
+    from . import registers
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    sd = projects.schedule_data(cid, p["id"])
+    row = next((e for e in sd["delay_events"] if e.get("id") == eid), None)
+    if row is None:
+        raise HTTPException(404, "Delay event not found.")
+    try:
+        row.update(registers.clean_event(req.model_dump(exclude_unset=True), _ids(p), {v["id"] for v in sd["variations"]},
+                                         existing=row))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    projects.set_schedule_data(cid, p["id"], delay_events=sd["delay_events"])
+    _audit(user, p, "Delay event edited", f"{row['title']}: {row['days']:g} days, {row['days_granted']:g} granted")
+    return ok(_registers(cid, p))
+
+
+@app.delete("/api/projects/{pid}/delay-events/{eid}")
+def event_delete(pid: int, eid: int, user: User):
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    sd = projects.schedule_data(cid, p["id"])
+    row = next((e for e in sd["delay_events"] if e.get("id") == eid), None)
+    if row is None:
+        raise HTTPException(404, "Delay event not found.")
+    sd["delay_events"].remove(row)
+    projects.set_schedule_data(cid, p["id"], delay_events=sd["delay_events"])
+    _audit(user, p, "Delay event deleted", row["title"])
+    return ok(_registers(cid, p))
+
+
+@app.get("/api/projects/{pid}/audit")
+def project_audit(pid: int, user: User):
+    """Who changed what on this project, newest first."""
+    p = own_project(user, pid)
+    return ok({"entries": projects.history(user["company_id"], p["id"])})
 
 
 @app.post("/api/projects/{pid}/site-link")
@@ -1108,6 +1493,7 @@ def rotate_site_link(pid: int, request: Request, user: User):
     if not lid:
         raise HTTPException(400, "This project is not monitored yet.")
     tok = live.rotate_token(lid)
+    _audit(user, p, "Site link replaced", "the old phone link stops working")
     return ok({"site_url": _site_url(request, tok), "site_urls": [f"{b}/site/{tok}" for b in _bases(request)]})
 
 
@@ -1127,6 +1513,7 @@ def save_assessment(req: SaveRequest, request: Request, user: User):
                      project_id=p["id"] if p else None)
     if p:
         projects.update(user["company_id"], p["id"], inputs=inputs, gate=result.get("gate"))
+        _audit(user, p, "Assessment saved", f"{req.name}: forecast {result.get('time_overrun_pct')}% time overrun")
     return ok({"id": aid, "alert": alerts.maybe_alert(req.name, result, company_id=user["company_id"])})
 
 

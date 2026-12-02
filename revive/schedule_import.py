@@ -7,16 +7,18 @@ Supported
   * .xer  Primavera P6 export: TASK, TASKPRED and PROJWBS tables are read
           - durations: target_drtn_hr_cnt / schedule.hours_per_day
           - level-of-effort and WBS-summary activities are skipped
-          - SS / FF / SF links are treated as finish-to-start and lags are ignored;
-            both are counted in the import report so the simplification is visible
+          - FS / SS / FF / SF links and their lags (lag_hr_cnt / hours_per_day) are kept; the import
+            report counts each link type, the lags and the leads (negative lags)
           - crash limits and crash costs are not in P6: defaults from config.yaml are
             applied and flagged for calibration
           - weather sensitivity is guessed from activity names (editable in the CSV)
   * .xml  MS Project (File > Save As > XML, the MSPDI format), ported from the REVIVE web app:
           - durations from <Duration> (PT40H0M0S) / MinutesPerDay; summary, blank and inactive rows skipped
           - finished activities keep their duration (the baseline is the plan, not the remaining work)
-          - links: same simplification as P6 (non-FS as FS, lags ignored, both counted in the report);
-            links to summary rows are dropped and counted
+          - links keep their type (<Type> 0 FF, 1 FS, 2 SF, 3 SS) and lag (<LinkLag> in tenths of a minute,
+            working time unless <LagFormat> is elapsed, then calendar days x working_days_per_month / 30.44).
+            Percentage lags are not converted: they are set to zero and counted in the report.
+            Links to summary rows are dropped and counted
           - parsed with defusedxml, so an uploaded file cannot expand entities or reach the network
 Cost, resources and progress (read_loading)
   The same files often carry more than logic. When present, these are read too:
@@ -90,6 +92,21 @@ def _xer_pct(t: dict, rs: list[dict]) -> float | None:
     if status == "TK_Active" and target > 0:
         return round(max(0.0, min(100.0, 100.0 * (target - remain) / target)), 1)
     return None
+
+
+XER_LINK_TYPES = {"PR_FS": "FS", "PR_SS": "SS", "PR_FF": "FF", "PR_SF": "SF"}
+
+
+def _link_report(acts) -> dict:
+    kinds = {k: 0 for k in ("FS", "SS", "FF", "SF")}
+    lags = leads = 0
+    for a in acts:
+        for p in a.preds:
+            kind, lag = a.link(p)
+            kinds[kind] += 1
+            lags += lag > 0
+            leads += lag < 0
+    return {"link_types": kinds, "lags": lags, "leads": leads}
 
 
 def _xer_full(text: str) -> tuple[list[Activity], dict, dict]:
@@ -167,7 +184,7 @@ def _xer_full(text: str) -> tuple[list[Activity], dict, dict]:
     loading = {"data_date": _day(proj.get("last_recalc_date")),
                "start": _day(proj.get("plan_start_date")) or (min(starts) if starts else None),
                "finish": max(ends) if ends else None, "activities": load}
-    non_fs = lags = dropped = links = 0
+    dropped = links = 0
     for r in tables.get("TASKPRED", []):
         succ, pred = by_tid.get(r.get("task_id")), by_tid.get(r.get("pred_task_id"))
         if not succ or not pred or succ is pred:
@@ -176,23 +193,24 @@ def _xer_full(text: str) -> tuple[list[Activity], dict, dict]:
         if pred.id not in succ.preds:
             succ.preds.append(pred.id)
             links += 1
-        non_fs += (r.get("pred_type") or "PR_FS") != "PR_FS"
-        lags += _f(r.get("lag_hr_cnt")) != 0
+            kind = XER_LINK_TYPES.get(r.get("pred_type") or "PR_FS", "FS")
+            lag = round(_f(r.get("lag_hr_cnt")) / hpd, 3)
+            if kind != "FS" or lag:
+                succ.rel[pred.id] = (kind, lag)
     validate(acts)
     report = {"format": "Primavera P6 XER", "activities": len(acts), "links": links,
-              "skipped_level_of_effort_or_wbs": skipped, "links_dropped": dropped,
-              "non_finish_to_start_treated_as_fs": int(non_fs), "lags_ignored": int(lags),
+              "skipped_level_of_effort_or_wbs": skipped, "links_dropped": dropped, **_link_report(acts),
               "weather_sensitive_guessed": sum(a.weather_sensitive for a in acts),
               "planned_days": round(cpm(acts)["finish"], 1) if acts else 0,
               "warnings": ["Crash limits and crash costs are defaults from config.yaml: calibrate them with the planner."]}
-    if non_fs or lags:
-        report["warnings"].append(f"{int(non_fs)} non-FS links were treated as FS and {int(lags)} lags were ignored.")
     return acts, report, loading
 
 
 _MSPDI_DURATION = re.compile(
     r"^-?P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$")
 MSPDI_LINK_TYPES = {"0": "FF", "1": "FS", "2": "SF", "3": "SS"}
+MSPDI_ELAPSED_LAG = {"4", "6", "8", "10", "12", "36", "38", "40", "42", "44"}   # em, eh, ed, ew, emo (+ estimated)
+MSPDI_PERCENT_LAG = {"19", "20", "51", "52"}                                     # %, e% (+ estimated)
 
 
 def mspdi_days(value: str | None, minutes_per_day: float = 480) -> float:
@@ -285,7 +303,8 @@ def _mspdi_full(text: str) -> tuple[list[Activity], dict, dict]:
     ends = [d for d in (_day(get(t, "Finish")) for t in tasks if get(t, "UID") in by_uid) if d]
     loading = {"data_date": _day(get(root, "StatusDate")), "start": _day(get(root, "StartDate")) or (min(starts) if starts else None),
                "finish": max(ends) if ends else None, "activities": load}
-    links = non_fs = lags = summary_links = 0
+    links = summary_links = pct_lags = 0
+    wdm = float((cfg.get("schedule_analysis") or {}).get("working_days_per_month", 26))
     for t in tasks:
         succ = by_uid.get(get(t, "UID"))
         for link in t.findall(f"{ns}PredecessorLink"):
@@ -294,21 +313,31 @@ def _mspdi_full(text: str) -> tuple[list[Activity], dict, dict]:
             if not succ or not pred or succ is pred:
                 summary_links += pid in summary or get(t, "UID") in summary
                 continue
-            if pred.id not in succ.preds:
-                succ.preds.append(pred.id)
-                links += 1
-            non_fs += MSPDI_LINK_TYPES.get(get(link, "Type") or "1", "FS") != "FS"
-            lags += _f(get(link, "LinkLag")) != 0
+            if pred.id in succ.preds:
+                continue
+            succ.preds.append(pred.id)
+            links += 1
+            kind = MSPDI_LINK_TYPES.get(get(link, "Type") or "1", "FS")
+            tenths, fmt = _f(get(link, "LinkLag")), get(link, "LagFormat")
+            if fmt in MSPDI_PERCENT_LAG and tenths:
+                pct_lags += 1
+                lag = 0.0
+            elif fmt in MSPDI_ELAPSED_LAG:
+                lag = round(tenths / 10.0 / 1440.0 * wdm / 30.4375, 3)      # calendar days to working days
+            else:
+                lag = round(tenths / 10.0 / mpd, 3)
+            if kind != "FS" or lag:
+                succ.rel[pred.id] = (kind, lag)
     validate(acts)
     report = {"format": "MS Project XML", "project": get(root, "Title") or get(root, "Name") or "Untitled",
               "activities": len(acts), "links": links, "skipped_summary": len(summary),
-              "skipped_inactive": skipped, "links_to_summary_dropped": int(summary_links),
-              "non_finish_to_start_treated_as_fs": int(non_fs), "lags_ignored": int(lags),
+              "skipped_inactive": skipped, "links_to_summary_dropped": int(summary_links), **_link_report(acts),
+              "percentage_lags_ignored": int(pct_lags),
               "weather_sensitive_guessed": sum(a.weather_sensitive for a in acts),
               "planned_days": round(cpm(acts)["finish"], 1),
               "warnings": ["Crash limits and crash costs are defaults from config.yaml: calibrate them with the planner."]}
-    if non_fs or lags:
-        report["warnings"].append(f"{int(non_fs)} non-FS links were treated as FS and {int(lags)} lags were ignored.")
+    if pct_lags:
+        report["warnings"].append(f"{int(pct_lags)} percentage lags were set to zero: give them in days in MS Project.")
     if summary_links:
         report["warnings"].append(f"{int(summary_links)} links to or from summary tasks were dropped; "
                                   "link the activities underneath instead.")
@@ -325,7 +354,7 @@ def import_schedule(upload: Path) -> tuple[Path, dict]:
         load_schedule(dest)
         return dest, report
     acts = load_schedule(upload)
-    return upload, {"format": "CSV", "activities": len(acts), "links": sum(len(a.preds) for a in acts),
+    return upload, {"format": "CSV", "activities": len(acts), "links": sum(len(a.preds) for a in acts), **_link_report(acts),
                     "planned_days": round(cpm(acts)["finish"], 1), "warnings": []}
 
 

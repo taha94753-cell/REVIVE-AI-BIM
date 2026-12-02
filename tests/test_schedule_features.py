@@ -33,9 +33,13 @@ def test_ms_project_xml_becomes_a_network():
     assert by["3"].preds == ["2"] and by["4"].preds == ["3"] and by["5"].preds == ["4"]
     assert rep["format"] == "MS Project XML" and rep["project"] == "Clinic block"
     assert rep["skipped_summary"] == 1 and rep["skipped_inactive"] == 1 and rep["links_to_summary_dropped"] == 1
-    assert rep["non_finish_to_start_treated_as_fs"] == 1 and rep["lags_ignored"] == 1
+    # Columns start 1 day after the footings start (SS, LinkLag 4800 tenths of a minute = 1 working day)
+    assert by["4"].link("3") == ("SS", 1.0) and rep["link_types"] == {"FS": 2, "SS": 1, "FF": 0, "SF": 0}
+    assert rep["lags"] == 1 and rep["leads"] == 0
     assert by["3"].weather_sensitive and by["4"].weather_sensitive is False
-    assert cpm(acts)["finish"] == rep["planned_days"] == 30
+    r = cpm(acts)
+    assert r["es"]["4"] == 11 and r["ef"]["5"] == 16
+    assert r["finish"] == rep["planned_days"] == 25          # the footings, not the columns chain, set the finish
 
 
 def test_ms_project_durations():

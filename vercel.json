@@ -1,9 +1,24 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": {
+      "claude/*": false,
+      "docs/*": false
+    }
+  },
   "services": {
-    "app": { "runtime": "container", "root": "./", "entrypoint": "Dockerfile.vercel" }
+    "app": {
+      "runtime": "container",
+      "root": "./",
+      "entrypoint": "Dockerfile.vercel"
+    }
   },
   "rewrites": [
-    { "source": "/(.*)", "destination": { "service": "app" } }
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "app"
+      }
+    }
   ]
 }

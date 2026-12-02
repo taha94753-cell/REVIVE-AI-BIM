@@ -39,6 +39,7 @@ MAX_UPDATES = 60
 DEFAULTS = {"working_days_per_month": 26, "min_cost_coverage": 0.5, "max_periods": 120, "top_resources": 6,
             "high_float_days": 44, "long_activity_days": 44, "open_ends_max_pct": 5, "high_float_max_pct": 5,
             "long_activity_max_pct": 5, "critical_share_watch_pct": 40,
+            "leads_max": 0, "lags_max_pct": 5, "fs_min_pct": 90,
             "gate_windows": {"G25": [20, 32], "G50": [44, 58]}}
 
 
@@ -55,14 +56,25 @@ def _r(v, n=2):
 
 
 # ------------------------------------------------------------------ weights and curves
-def weights(acts, loading: dict | None) -> tuple[dict, str, float]:
-    """Weight of each activity in the progress measure: budget cost when the schedule is cost-loaded, else duration."""
+BASES = ("auto", "cost", "labour", "duration")
+
+
+def weights(acts, loading: dict | None, basis: str = "auto") -> tuple[dict, str, float]:
+    """Weight of each activity in the progress measure. auto: budget cost when the schedule (or a linked BOQ)
+    is cost-loaded, else duration. labour: the labour units (man-hours) the schedule file assigns. A basis the
+    data cannot support falls back to duration, and the basis returned says which one was used."""
     la = (loading or {}).get("activities") or {}
-    budget = {a.id: max(0.0, float((la.get(a.id) or {}).get("budget") or 0)) for a in acts}
     work = [a for a in acts if a.duration > 0]
-    total = sum(budget.values())
-    if total > 0 and work and sum(budget[a.id] > 0 for a in work) / len(work) >= settings()["min_cost_coverage"]:
-        return budget, "cost", total
+    enough = lambda w: work and sum(w[a.id] > 0 for a in work) / len(work) >= settings()["min_cost_coverage"]
+    if basis in ("auto", "cost"):
+        budget = {a.id: max(0.0, float((la.get(a.id) or {}).get("budget") or 0)) for a in acts}
+        if sum(budget.values()) > 0 and enough(budget):
+            return budget, "cost", sum(budget.values())
+    if basis == "labour":
+        hours = {a.id: sum(max(0.0, float(r.get("units") or 0)) for r in (la.get(a.id) or {}).get("resources") or []
+                           if r.get("type") == "labour") for a in acts}
+        if sum(hours.values()) > 0 and enough(hours):
+            return hours, "labour", sum(hours.values())
     dur = {a.id: max(a.duration, 0.0) for a in acts}
     return dur, "duration", sum(dur.values())
 
@@ -118,7 +130,9 @@ def status(acts, base, w, basis: str, bac: float, pct: dict, actual: dict, elaps
            "spi_t": _r(es / at, 3) if at > 0 else None, "cpi": None, "cpi_reason": None,
            "reported": sum(v is not None for v in (pct.get(a.id) for a in acts))}
     ac = sum(float(v or 0) for v in actual.values())
-    if basis != "cost":
+    if basis == "labour":
+        out["cpi_reason"] = "Progress is weighted by labour hours here; CPI is measured with progress weighted by cost."
+    elif basis != "cost":
         out["cpi_reason"] = ("The schedule is not cost-loaded (fewer than half of its activities carry a budget), "
                              "so earned value in money and CPI cannot be measured from it.")
     elif ac <= 0:
@@ -203,12 +217,18 @@ def quality(acts, base) -> dict:
     cfg = settings()
     n = len(acts) or 1
     succ = {a.id: 0 for a in acts}
-    links = 0
+    links, kinds, lagged, leads = 0, {"FS": 0, "SS": 0, "FF": 0, "SF": 0}, [], []
     for a in acts:
         for p in a.preds:
             if p in succ:
                 succ[p] += 1
                 links += 1
+                kind, lag = a.link(p)
+                kinds[kind] += 1
+                if lag > 0:
+                    lagged.append(f"{p}>{a.id}")
+                elif lag < 0:
+                    leads.append(f"{p}>{a.id}")
     no_pred = [a.id for a in acts if not a.preds]
     no_succ = [a.id for a in acts if succ[a.id] == 0]
     open_ends = max(0, len(no_pred) - 1) + max(0, len(no_succ) - 1)      # one start and one finish are expected
@@ -229,11 +249,22 @@ def quality(acts, base) -> dict:
         {"key": "long_activities", "label": f"Activities longer than {cfg['long_activity_days']} days", "value": len(long_acts),
          "pct": pct(len(long_acts), len(work) or 1), "ok": pct(len(long_acts), len(work) or 1) <= cfg["long_activity_max_pct"],
          "note": "Long activities hide progress: split them so % complete can be judged.", "ids": long_acts[:8]},
+        {"key": "leads", "label": "Leads (negative lags)", "value": len(leads), "pct": pct(len(leads), links or 1),
+         "ok": len(leads) <= cfg["leads_max"],
+         "note": "A lead lets a successor start before its predecessor allows; it hides the real logic.", "ids": leads[:8]},
+        {"key": "lags", "label": "Lags", "value": len(lagged), "pct": pct(len(lagged), links or 1),
+         "ok": pct(len(lagged), links or 1) <= cfg["lags_max_pct"],
+         "note": "Lags are waiting time no one can manage; model curing or approvals as activities where you can.",
+         "ids": lagged[:8]},
+        {"key": "fs_share", "label": "Finish-to-start links", "value": kinds["FS"], "pct": pct(kinds["FS"], links or 1),
+         "ok": pct(kinds["FS"], links or 1) >= cfg["fs_min_pct"],
+         "note": f"Most links should be finish-to-start. Here: SS {kinds['SS']}, FF {kinds['FF']}, SF {kinds['SF']}. "
+                 "All link types and lags are used in the dates.", "ids": []},
         {"key": "critical_share", "label": "Critical activities", "value": len(crit), "pct": pct(len(crit), len(work) or 1),
          "ok": pct(len(crit), len(work) or 1) <= cfg["critical_share_watch_pct"],
          "note": "A large critical share leaves little room to absorb a slip.", "ids": [a.id for a in crit][:8]},
     ]
-    return {"activities": len(acts), "milestones": len(acts) - len(work), "links": links,
+    return {"activities": len(acts), "milestones": len(acts) - len(work), "links": links, "link_types": kinds,
             "links_per_activity": round(links / n, 2), "planned_days": _r(base["finish"], 1),
             "critical_days_share_pct": pct(sum(a.duration for a in crit), sum(a.duration for a in work) or 1),
             "float": {"zero": sum(v < 1e-6 for v in tf), "up_to_10": sum(1e-6 <= v <= 10 for v in tf),
@@ -247,7 +278,8 @@ def compare(base_acts, upd_acts) -> dict:
     b, u = {a.id: a for a in base_acts}, {a.id: a for a in upd_acts}
     added, removed = [i for i in u if i not in b], [i for i in b if i not in u]
     retimed = [i for i in u if i in b and abs(u[i].duration - b[i].duration) > 0.01]
-    relinked = [i for i in u if i in b and set(u[i].preds) != set(b[i].preds)]
+    logic = lambda a: {(p, *a.link(p)) for p in a.preds}
+    relinked = [i for i in u if i in b and logic(u[i]) != logic(b[i])]
     return {"matched": len(u) - len(added), "added": len(added), "removed": len(removed), "retimed": len(retimed),
             "relinked": len(relinked), "added_ids": added[:8], "removed_ids": removed[:8], "retimed_ids": retimed[:8],
             "revised": bool(added or removed or retimed or relinked)}
@@ -293,13 +325,17 @@ def progress_from(snap: dict) -> dict | None:
 
 
 # ------------------------------------------------------------------ the whole analysis
-def analyse(project: dict, acts) -> dict:
-    """Call inside projects.scope(project) with its schedule already loaded."""
+def analyse(project: dict, acts, basis: str | None = None) -> dict:
+    """Call inside projects.scope(project) with its schedule already loaded. basis: auto, cost, labour or duration."""
     cfg = settings()
+    asked = basis if basis in BASES else cfg.get("progress_basis", "auto")
     base = cpm(acts)
     planned = float(base["finish"])
-    loading = project.get("loading")
-    w, basis, bac = weights(acts, loading)
+    from .boq import merge_loading, overlay
+    loading, from_boq = merge_loading(project.get("loading"), overlay(project.get("boq"), project.get("variations")), acts,
+                                       cfg["min_cost_coverage"])
+    w, basis, bac = weights(acts, loading, asked)
+    from_boq = from_boq and basis == "cost"
     det, inputs = project.get("details") or {}, project.get("inputs") or {}
     months = float(det.get("planned_months") or inputs.get("planned_months") or 0) or None
     edges, unit = periods(planned, months)
@@ -310,7 +346,7 @@ def analyse(project: dict, acts) -> dict:
     for i, u in enumerate(updates):
         st = status(acts, base, w, basis, bac, u.get("pct") or {}, u.get("actual") or {}, u.get("elapsed_pct") or 0)
         history.append({"index": i, "as_of": u.get("as_of"), "file": u.get("file"), "format": u.get("format"),
-                        "uploaded_at": u.get("uploaded_at"), "compare": u.get("compare"), **st})
+                        "uploaded_at": u.get("uploaded_at"), "compare": u.get("compare"), "measured": u.get("measured"), **st})
     latest = history[-1] if history else None
     suggested = None
     if latest and latest.get("spi") is not None:
@@ -320,17 +356,28 @@ def analyse(project: dict, acts) -> dict:
                 suggested = {"gate": gate, "as_of": latest["as_of"], "inputs": {f"spi_{k}": _r(_clamp(latest["spi"], 0.2, 1.5), 2)}}
                 if latest.get("cpi") is not None:
                     suggested["inputs"][f"cpi_{k}"] = _r(_clamp(latest["cpi"], 0.2, 1.5), 2)
+                if latest.get("measured"):        # measured value of work done, as a share of the BOQ
+                    suggested["inputs"][f"cert_{k}"] = _r(_clamp(latest["measured"]["value_pct"], 0, 100), 1)
     notes = []
-    if basis == "duration":
+    if asked in ("cost", "labour") and basis != asked:
+        notes.append(f"Progress cannot be weighted by {asked}: fewer than {cfg['min_cost_coverage']:.0%} of the activities "
+                     f"carry {'a budget' if asked == 'cost' else 'labour hours'} in the schedule file. Duration is used.")
+    elif basis == "duration":
         notes.append("Progress is weighted by activity duration because the schedule is not cost-loaded. "
-                     "Upload a cost-loaded P6 or MS Project file to get earned value in money, CPI and cash flow.")
+                     "Upload a cost-loaded P6 or MS Project file, or a priced BOQ linked to the activities "
+                     "(Recovery sheet), to get earned value in money, CPI and cash flow.")
+    if latest and latest.get("measured") and latest["measured"].get("unmeasured"):
+        um = latest["measured"]["unmeasured"]
+        notes.append(f"The latest update is a BOQ measurement. {len(um)} activities carry no BOQ money "
+                     f"({', '.join(um[:6])}{'...' if len(um) > 6 else ''}), so they are assumed to follow the plan.")
     if latest and (latest.get("compare") or {}).get("revised"):
         c = latest["compare"]
         notes.append(f"The latest update differs from the baseline programme: {c['added']} activities added, "
                      f"{c['removed']} removed, {c['retimed']} re-timed, {c['relinked']} re-linked. Progress is measured "
                      "against the baseline; if the programme was formally revised, upload it as a new baseline.")
     return {
-        "basis": basis, "bac": _r(bac, 0) if basis == "cost" else None, "planned_days": _r(planned, 1),
+        "basis": basis, "basis_asked": asked, "cost_source": ("boq" if from_boq else "schedule") if basis == "cost" else None,
+        "bac": _r(bac, 0) if basis == "cost" else None, "labour_hours": _r(bac, 0) if basis == "labour" else None, "planned_days": _r(planned, 1),
         "period_unit": unit, "periods": len(edges) - 1,
         "curve": {"t_pct": [_r(100 * t / span, 2) for t in ts],
                   "early_pct": [_r(100 * _share(acts, w, base["es"], t), 2) for t in ts],

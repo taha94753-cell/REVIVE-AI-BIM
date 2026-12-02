@@ -75,6 +75,11 @@ def active_file(kind: str) -> Path | None:
     return default if default.exists() else None
 
 
+def active_boq() -> dict | None:
+    """The BOQ amounts linked to the scoped project's activities (boq.overlay), or None."""
+    return (_SCOPE.get() or {}).get("boq")
+
+
 def workspace_dir(company_id: int, project_id: int | None = None) -> Path:
     """data/workspaces/c<company>/p<project>: uploads and exports never mix between companies."""
     root = os.environ.get("REVIVE_WORKSPACES") or load_config().get("workspace", {}).get("dir", "data/workspaces")

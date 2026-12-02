@@ -110,6 +110,7 @@ risk_bands:            # applied to the forecast time overrun (%)
   - {name: Critical, max: 100000, color: "#FF4D5E"}
 
 delay:                 # current delay analysis (revive/delay.py): delay to date as % of planned duration
+  notice_days: 28       # VERIFY: notice period for a claim after an event (FIDIC 2017 sub-clause 20.2: 28 days)
   bands:
     - {name: On programme,     max_pct: 2,      color: "#3DD68C"}
     - {name: Minor slip,       max_pct: 5,      color: "#F2C94C"}
@@ -128,6 +129,16 @@ optimizer:
   default_ld_per_day_pkr: 250000    # VERIFY: use the liquidated-damages rate in your contract
   criticality_tau_days: 12          # float at which an activity's risk weight falls to ~37 %
   curve_points: 12
+  # Each day the project runs also costs sustainability.site_overhead_pkr_per_day (VERIFY there); the
+  # optimiser counts it, so finishing earlier is worth more than the liquidated damages alone.
+  whole_days: true                  # crash in whole days (a small integer programme); off = continuous
+  time_limit_s: 20                  # if the integer programme is not solved by then, the continuous plan is used
+  trade_crash_cap_days: {}          # VERIFY: e.g. {Structure: 20} = at most 20 crash days in that trade (crews you can add)
+  fast_track:                       # overlap finish-to-start work that was planned in series
+    enabled: true
+    max_overlap_share: 0.25         # VERIFY: a successor may start at most this share of the predecessor early
+    cost_ratio: 0.5                 # VERIFY: overlap cost per day = this x the successor's crash cost per day (rework, coordination)
+    exclude_predecessor_trades: [Structure]   # VERIFY: the next lift of a frame needs the last one; never overlapped
 
 simulation:            # Monte Carlo finish-date risk (recovery sheet)
   samples: 2000
@@ -160,9 +171,35 @@ schedule:
   hours_per_day: 8                        # converts P6 .xer durations (hours) to days
   default_crash_cost_per_day_pkr: 150000  # VERIFY: used for imported P6 schedules that carry no crash data
 
+applicability:            # is a new project like the real completed projects the model learned from? (inference.py)
+  neighbours: 5            # k nearest training projects
+  min_support: 5           # fewer training projects than this with an answer or project type = "at the edge"
+  edge_percentile: 90      # distance beyond this percentile of the training projects' own = "at the edge"
+  outside_percentile: 98   # beyond this = "outside"
+
+boq:
+  # Crash cost from the priced bill of quantities (boq.py). Accelerating an activity by y days does the share
+  # y / duration of its labour and plant work on overtime, extra shifts or extra crews, which costs
+  # acceleration_premium more than the BOQ rate:  crash cost per day = labour-and-plant amount x premium / duration.
+  # Materials cost the same however fast they go in, so only labour and plant are priced.
+  acceleration_premium: 0.5   # VERIFY: overtime premium plus lost productivity on accelerated work, from your contract and site
+  labour_plant_share:         # VERIFY: share of each BOQ rate that is labour and plant, from the rate analysis;
+    default: 0.35             # a "Labour and plant %" column in the BOQ overrides this per item
+    Preliminaries: 0.50
+    Earthworks: 0.75
+    Structure: 0.35
+    Envelope: 0.40
+    MEP: 0.30
+    Finishes: 0.40
+    External works: 0.45
+    Close-out: 0.60
+  max_items: 5000
+  min_match_score: 0.30       # how close an item's description must be to an activity before a link is suggested
+
 schedule_analysis:
   working_days_per_month: 26   # period length when the contract duration is not known
   min_cost_coverage: 0.5       # share of activities that must carry a budget before work is weighted by cost
+  progress_basis: auto         # auto (cost if loaded, else duration), cost, labour (man-hours from the schedule file) or duration
   max_periods: 120
   top_resources: 6
   # Schedule quality thresholds, after the DCMA 14-point assessment. VERIFY against the guideline you cite.
@@ -172,6 +209,9 @@ schedule_analysis:
   high_float_max_pct: 5
   long_activity_max_pct: 5
   critical_share_watch_pct: 40
+  leads_max: 0                 # DCMA: no leads (negative lags)
+  lags_max_pct: 5              # DCMA: at most 5 % of links carry a lag
+  fs_min_pct: 90               # DCMA: at least 90 % of links are finish-to-start
   gate_windows: {G25: [20, 32], G50: [44, 58]}   # elapsed % in which an update's SPI/CPI is offered to the forecast
 
 weather:
