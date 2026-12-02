@@ -298,8 +298,10 @@ def analyse(project: dict, acts) -> dict:
     cfg = settings()
     base = cpm(acts)
     planned = float(base["finish"])
-    loading = project.get("loading")
+    from .boq import merge_loading, overlay
+    loading, from_boq = merge_loading(project.get("loading"), overlay(project.get("boq")), acts, cfg["min_cost_coverage"])
     w, basis, bac = weights(acts, loading)
+    from_boq = from_boq and basis == "cost"
     det, inputs = project.get("details") or {}, project.get("inputs") or {}
     months = float(det.get("planned_months") or inputs.get("planned_months") or 0) or None
     edges, unit = periods(planned, months)
@@ -323,14 +325,16 @@ def analyse(project: dict, acts) -> dict:
     notes = []
     if basis == "duration":
         notes.append("Progress is weighted by activity duration because the schedule is not cost-loaded. "
-                     "Upload a cost-loaded P6 or MS Project file to get earned value in money, CPI and cash flow.")
+                     "Upload a cost-loaded P6 or MS Project file, or a priced BOQ linked to the activities "
+                     "(Recovery sheet), to get earned value in money, CPI and cash flow.")
     if latest and (latest.get("compare") or {}).get("revised"):
         c = latest["compare"]
         notes.append(f"The latest update differs from the baseline programme: {c['added']} activities added, "
                      f"{c['removed']} removed, {c['retimed']} re-timed, {c['relinked']} re-linked. Progress is measured "
                      "against the baseline; if the programme was formally revised, upload it as a new baseline.")
     return {
-        "basis": basis, "bac": _r(bac, 0) if basis == "cost" else None, "planned_days": _r(planned, 1),
+        "basis": basis, "cost_source": ("boq" if from_boq else "schedule") if basis == "cost" else None,
+        "bac": _r(bac, 0) if basis == "cost" else None, "planned_days": _r(planned, 1),
         "period_unit": unit, "periods": len(edges) - 1,
         "curve": {"t_pct": [_r(100 * t / span, 2) for t in ts],
                   "early_pct": [_r(100 * _share(acts, w, base["es"], t), 2) for t in ts],

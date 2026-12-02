@@ -160,6 +160,25 @@ schedule:
   hours_per_day: 8                        # converts P6 .xer durations (hours) to days
   default_crash_cost_per_day_pkr: 150000  # VERIFY: used for imported P6 schedules that carry no crash data
 
+boq:
+  # Crash cost from the priced bill of quantities (boq.py). Accelerating an activity by y days does the share
+  # y / duration of its labour and plant work on overtime, extra shifts or extra crews, which costs
+  # acceleration_premium more than the BOQ rate:  crash cost per day = labour-and-plant amount x premium / duration.
+  # Materials cost the same however fast they go in, so only labour and plant are priced.
+  acceleration_premium: 0.5   # VERIFY: overtime premium plus lost productivity on accelerated work, from your contract and site
+  labour_plant_share:         # VERIFY: share of each BOQ rate that is labour and plant, from the rate analysis;
+    default: 0.35             # a "Labour and plant %" column in the BOQ overrides this per item
+    Preliminaries: 0.50
+    Earthworks: 0.75
+    Structure: 0.35
+    Envelope: 0.40
+    MEP: 0.30
+    Finishes: 0.40
+    External works: 0.45
+    Close-out: 0.60
+  max_items: 5000
+  min_match_score: 0.30       # how close an item's description must be to an activity before a link is suggested
+
 schedule_analysis:
   working_days_per_month: 26   # period length when the contract duration is not known
   min_cost_coverage: 0.5       # share of activities that must carry a budget before work is weighted by cost

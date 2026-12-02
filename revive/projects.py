@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY AUTOINCREMENT, compa
 CREATE INDEX IF NOT EXISTS idx_projects_company ON projects(company_id);
 CREATE TABLE IF NOT EXISTS project_files (path TEXT PRIMARY KEY, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS project_schedule (project_id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL,
-  loading TEXT, updates TEXT, updated_at TEXT NOT NULL);
+  loading TEXT, updates TEXT, boq TEXT, updated_at TEXT NOT NULL);
 """
 DETAIL_KEYS = ("project_type", "province", "contract_value", "contract_type", "client_sector", "planned_months",
                "floor_area_m2", "storeys", "length_km", "description")
@@ -39,6 +39,7 @@ TEXT_MAX = 160
 def _conn():
     c = connect(SCHEMA)
     add_columns(c, "projects", {"progress": "TEXT"})
+    add_columns(c, "project_schedule", {"boq": "TEXT"})
     return c
 
 
@@ -196,26 +197,28 @@ def update(company_id: int, pid: int, **fields) -> dict | None:
 # ------------------------------------------------------------------ schedule loading and progress updates
 # Kept in their own table (not on the project row) because they can be large and the project list never needs them.
 def schedule_data(company_id: int, pid: int) -> dict:
-    """{"loading": cost/resource/progress data of the baseline file or None, "schedule_updates": [snapshots]}."""
+    """{"loading": cost/resource/progress data of the baseline file or None, "schedule_updates": [snapshots],
+    "boq": the priced bill of quantities and its links to activities (boq.py) or None}."""
     with _conn() as c:
-        r = c.execute("SELECT loading, updates FROM project_schedule WHERE project_id = ? AND company_id = ?",
+        r = c.execute("SELECT loading, updates, boq FROM project_schedule WHERE project_id = ? AND company_id = ?",
                       (int(pid), int(company_id))).fetchone()
     r = dict(r) if r else {}
     return {"loading": json.loads(r["loading"]) if r.get("loading") else None,
-            "schedule_updates": json.loads(r["updates"]) if r.get("updates") else []}
+            "schedule_updates": json.loads(r["updates"]) if r.get("updates") else [],
+            "boq": json.loads(r["boq"]) if r.get("boq") else None}
 
 
 def set_schedule_data(company_id: int, pid: int, **fields) -> dict | None:
-    """fields: loading=dict|None and/or schedule_updates=list|None. Only for a project this company owns."""
+    """fields: loading=dict|None, schedule_updates=list|None and/or boq=dict|None. Only for a project this company owns."""
     if not get(company_id, pid):
         return None
     cur = schedule_data(company_id, pid)
-    cur.update({k: v for k, v in fields.items() if k in ("loading", "schedule_updates")})
+    cur.update({k: v for k, v in fields.items() if k in ("loading", "schedule_updates", "boq")})
+    dump = lambda v: json.dumps(v) if v else None
     with _conn() as c:
-        c.execute("INSERT OR REPLACE INTO project_schedule (project_id, company_id, loading, updates, updated_at) "
-                  "VALUES (?,?,?,?,?)",
-                  (int(pid), int(company_id), json.dumps(cur["loading"]) if cur["loading"] else None,
-                   json.dumps(cur["schedule_updates"]) if cur["schedule_updates"] else None, _now()))
+        c.execute("INSERT OR REPLACE INTO project_schedule (project_id, company_id, loading, updates, boq, updated_at) "
+                  "VALUES (?,?,?,?,?,?)",
+                  (int(pid), int(company_id), dump(cur["loading"]), dump(cur["schedule_updates"]), dump(cur["boq"]), _now()))
     touch(company_id, pid)
     return cur
 
@@ -263,7 +266,10 @@ def files(p: dict | None) -> dict | None:
     if not p:
         return None
     _restore_files([p.get("schedule_file"), p.get("ifc_file")])
-    return {"schedule": p.get("schedule_file"), "ifc_mode": p.get("ifc_mode") or "demo", "ifc": p.get("ifc_file")}
+    from .boq import overlay
+    boq = overlay(schedule_data(p["company_id"], p["id"])["boq"]) if p.get("id") and p.get("company_id") else None
+    return {"schedule": p.get("schedule_file"), "ifc_mode": p.get("ifc_mode") or "demo", "ifc": p.get("ifc_file"),
+            "boq": boq}
 
 
 def scope(p: dict | None):

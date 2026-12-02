@@ -20,7 +20,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import active_file, load_config
+from .config import active_boq, active_file, load_config
 
 DAYS_PER_MONTH = 30.4375
 
@@ -56,6 +56,8 @@ class Activity:
 
 
 def load_schedule(file: str | Path | None = None) -> list[Activity]:
+    """The scoped project's schedule (or `file`). A scoped project with a linked BOQ gets crash costs from it."""
+    scoped = file is None
     file = Path(file) if file else active_file("schedule")
     acts = []
     with open(file, newline="", encoding="utf-8-sig") as fh:
@@ -73,6 +75,9 @@ def load_schedule(file: str | Path | None = None) -> list[Activity]:
                 weather_sensitive=_yes_no(row.get("weather_sensitive")),
             ))
     validate(acts)
+    if scoped and active_boq():
+        from .boq import apply
+        apply(acts, active_boq())
     return acts
 
 

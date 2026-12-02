@@ -507,6 +507,7 @@ async function refreshBimSummary() {
   S.summary = await api('/bim/summary');
   const q = S.summary.quantities, sc = S.summary.schedule;
   S.bimConnected = !!S.summary.connected;
+  loadBoq();
   $('#sched-summary').innerHTML = `${sc.demo ? '<span class="tag demo">demo</span> ' : ''}Baseline schedule <strong>${esc(sc.file)}</strong>: ${sc.activities} activities, ${fmt.num(sc.planned_months, 1)} months planned, ${sc.weather_sensitive} weather-sensitive.${S.project ? '' : ' Open a project to upload its own schedule.'}`;
   $('#bim-fill').textContent = S.bimConnected ? 'Fill size and duration from the BIM model and schedule' : 'Fill duration from the baseline schedule';
   $('#twin .twin-bar .twin-actions').hidden = !S.bimConnected;
@@ -515,6 +516,88 @@ async function refreshBimSummary() {
     return;
   }
   $('#bim-summary').innerHTML = `<strong>${esc(q.file)}</strong>: ${fmt.num(q.elements)} elements, ${fmt.num(q.mapped_elements)} linked to ${sc.activities} schedule activities (${esc(q.mapping_source)}). ${q.storeys_above_ground} storeys, ${fmt.num(q.gross_floor_area_m2)} m\u00b2 floor area, ${fmt.num(q.concrete_m3)} m\u00b3 concrete.`;
+}
+
+// ------------------------------------------------------------------ bill of quantities (budgets and crash costs)
+const BOQ_ROWS = 300;
+async function loadBoq() {
+  if (!S.project) { S.boq = null; renderBoq(); return; }
+  try { S.boq = await api(`/projects/${S.project.id}/boq`); renderBoq(); } catch (e) { report(e); }
+}
+
+function renderBoq() {
+  const b = S.boq, on = !!b?.loaded;
+  $('#boq-accept').hidden = !on || !b.counts.suggested;
+  $('#boq-remove').hidden = !on;
+  $('#boq-kpis').hidden = $('#boq-items-wrap').hidden = !on;
+  $('#boq-acts-wrap').hidden = !on || !b.activities.length;
+  if (!on) {
+    $('#boq-status').textContent = S.project ? 'No BOQ yet' : 'Open a project to upload its BOQ';
+    $('#boq-notes').innerHTML = '';
+    return;
+  }
+  $('#boq-status').textContent = `${b.file}, ${fmt.num(b.report.items)} items`;
+  $('#boq-notes').innerHTML = b.notes.map(n => `<p class="note warn">${esc(n)}</p>`).join('');
+  const read = b.report.sheets_read.length, skipped = b.report.sheets_skipped.length;
+  const k = [
+    ['BOQ total', fmt.pkr(b.total), `${read} bill${read === 1 ? '' : 's'} read${skipped ? `, ${skipped} summary sheet${skipped === 1 ? '' : 's'} skipped` : ''}`],
+    ['Linked to activities', `${fmt.num(b.linked_pct, 1)}%`, `${fmt.pkr(b.linked)} in use`],
+    ['Suggested, to check', `${fmt.num(b.suggested_pct, 1)}%`, `${b.counts.suggested} items wait for you`],
+    ['Not linked', String(b.counts.none), 'items, for example provisional sums'],
+  ];
+  $('#boq-kpis').innerHTML = k.map(([t, v, sub]) => `<div class="kpi"><dt>${esc(t)}</dt><dd>${esc(v)}</dd><small>${esc(sub)}</small></div>`).join('');
+  $('#boq-acts').innerHTML = b.choices.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  $('#boq-act-table tbody').innerHTML = b.activities.map(a => `<tr><td><b>${esc(a.id)}</b> ${esc(a.name)}</td><td class="n">${fmt.pkr(a.amount)}</td><td class="n">${fmt.pkr(a.labour_plant)}</td><td class="n">${fmt.pkr(a.crash_cost_per_day)}</td></tr>`).join('');
+  renderBoqItems();
+}
+
+const BOQ_SOURCE = { file: 'from the file', confirmed: 'linked', suggested: 'suggested', none: 'not linked' };
+function renderBoqItems() {
+  const b = S.boq;
+  if (!b?.loaded) return;
+  const f = $('#boq-filter').value;
+  const keep = i => f === 'all' || (f === 'used' ? ['file', 'confirmed'].includes(i.source) : i.source === f);
+  const rows = b.items.filter(keep);
+  $('#boq-items tbody').innerHTML = rows.slice(0, BOQ_ROWS).map(i => `<tr>
+    <td><small class="muted">${esc(i.bill)}${i.no ? ` &middot; ${esc(i.no)}` : ''}</small><br>${esc(i.desc)}</td>
+    <td class="n">${fmt.pkr(i.amount)}</td>
+    <td><input type="text" list="boq-acts" data-n="${i.n}" value="${esc(i.activities.join('; '))}" aria-label="Activities for item ${esc(i.no || i.n)}" placeholder="not linked"></td>
+    <td><span class="tag${i.source === 'suggested' ? ' demo' : ''}">${BOQ_SOURCE[i.source]}</span></td></tr>`).join('')
+    || '<tr><td colspan="4" class="muted">No items in this view.</td></tr>';
+  $('#boq-items-fine').textContent = rows.length > BOQ_ROWS
+    ? `Showing the first ${BOQ_ROWS} of ${rows.length} items. Add an Activity column to the BOQ to link the rest in one go.`
+    : 'Type the activity ids and leave the field to save the link. Clear the field to unlink the item.';
+  $$('#boq-items input[data-n]').forEach(el => el.addEventListener('change', () =>
+    saveBoqLinks({ [el.dataset.n]: el.value.split(/[;,\s]+/).filter(Boolean) })));
+}
+
+async function saveBoqLinks(links, accept = false) {
+  try {
+    S.boq = await post(`/projects/${S.project.id}/boq/links`, { links, accept_suggestions: accept });
+    renderBoq(); afterBoqChanged();
+  } catch (e) { report(e); }
+}
+
+async function uploadBoq(input) {
+  const f = input.files[0];
+  if (!f) return;
+  if (!S.project) { toast('Open a project first: the BOQ belongs to a project.'); input.value = ''; return; }
+  const close = toast(`Reading ${f.name}.`, 'info', { sticky: true });
+  try {
+    S.boq = await upload(`/projects/${S.project.id}/boq`, f);
+    renderBoq(); afterBoqChanged();
+    toast(`${f.name}: ${S.boq.report.items} priced items read. ${S.boq.counts.suggested} links suggested: check them, then accept.`, 'ok');
+  } catch (e) { report(e); } finally { close?.(); input.value = ''; }
+}
+
+async function removeBoq() {
+  if (!S.project || !confirm("Remove the BOQ from this project? Crash costs go back to the schedule's own values.")) return;
+  try { S.boq = await del(`/projects/${S.project.id}/boq`); renderBoq(); afterBoqChanged(); } catch (e) { report(e); }
+}
+
+function afterBoqChanged() {
+  if (S.prediction) runRecovery();
+  refreshDelay();
 }
 
 async function uploadFile(kind, input) {
@@ -1335,7 +1418,7 @@ function renderSched() {
   if (!a) return;
   $('#sched').hidden = false;
   const st = a.status, cost = a.basis === 'cost', q = a.quality;
-  $('#sched-basis').textContent = `${q.activities} activities, ${fmt.num(a.planned_days)} planned days. Work is weighted by ${cost ? `budget cost (${fmt.pkr(a.bac)} in total)` : 'activity duration'}. This analysis does not use the machine-learning model.`;
+  $('#sched-basis').textContent = `${q.activities} activities, ${fmt.num(a.planned_days)} planned days. Work is weighted by ${cost ? `${a.cost_source === 'boq' ? 'BOQ amounts linked to the activities' : 'budget cost'} (${fmt.pkr(a.bac)} in total)` : 'activity duration'}. This analysis does not use the machine-learning model.`;
   $('#sched-notes').innerHTML = a.notes.map(n => `<p class="note warn">${esc(n)}</p>`).join('');
   const k = [];
   if (st) {
@@ -1571,6 +1654,10 @@ function wire() {
   $('#bim-demo').addEventListener('click', () => bimAction('/bim/demo', 'Demo BIM model connected to this project.'));
   $('#bim-demo-2').addEventListener('click', () => bimAction('/bim/demo', 'Demo BIM model connected to this project.'));
   $('#bim-disconnect').addEventListener('click', () => bimAction('/bim/disconnect', 'BIM model disconnected. Everything else keeps running on the baseline schedule.'));
+  $('#boq-file').addEventListener('change', e => uploadBoq(e.target));
+  $('#boq-accept').addEventListener('click', () => saveBoqLinks({}, true));
+  $('#boq-remove').addEventListener('click', removeBoq);
+  $('#boq-filter').addEventListener('change', renderBoqItems);
   $('#reset-sched').addEventListener('click', () => bimAction('/schedule/reset', 'Back on the demo baseline schedule.'));
   $('#wx-loc').addEventListener('change', () => { S.wxPinned = true; loadWeather(); });
   $('#wx-apply').addEventListener('change', () => { if (S.prediction) runRecovery(); });

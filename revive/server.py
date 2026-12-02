@@ -724,7 +724,9 @@ async def _receive_upload(file: UploadFile, kind: str, dest_dir: Path) -> Path:
             raise HTTPException(400, "This is not a Primavera P6 .xer export.")
         if kind == "mspdi" and b"<Project" not in head:
             raise HTTPException(400, "This is not an MS Project XML file. In MS Project use File > Save As > XML.")
-        if b"\x00" in head and kind != "ifc":
+        if kind == "xlsx" and not head.startswith(b"PK\x03\x04"):
+            raise HTTPException(400, "This is not an Excel .xlsx workbook. Save the BOQ as .xlsx (or .csv) and upload it again.")
+        if b"\x00" in head and kind not in ("ifc", "xlsx"):
             raise HTTPException(400, "This does not look like a text schedule file.")
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -792,6 +794,7 @@ async def upload_schedule(request: Request, user: User, file: UploadFile = File(
         log.exception("could not read cost/resource loading from the baseline")
         loading = None
     projects.set_schedule_data(user["company_id"], p["id"], loading=loading, schedule_updates=None)
+    _relink_boq(user["company_id"], p)
     with projects.scope(p):
         summary = await run_in_threadpool(_bim_summary_now)
     summary["import_report"] = report
@@ -804,6 +807,8 @@ def _project_files(request: Request, user: dict, **fields) -> JSONResponse:
         fields["progress"] = None             # progress was entered against the old schedule
         projects.set_schedule_data(user["company_id"], p["id"], loading=None, schedule_updates=None)
     p = projects.update(user["company_id"], p["id"], **fields)
+    if "schedule_file" in fields:
+        _relink_boq(user["company_id"], p)
     with projects.scope(p):
         return ok(_bim_summary_now())
 
@@ -1099,6 +1104,91 @@ def project_schedule_update_delete(pid: int, index: int, user: User):
     projects.set_schedule_data(cid, p["id"], schedule_updates=updates)
     p = projects.update(cid, p["id"], progress=sa.progress_from(updates[-1]) if updates else None)
     return ok(_schedule_analysis(cid, p))
+
+
+# ---- bill of quantities: budgets for cost-weighted progress, crash costs for the recovery plan (boq.py)
+class BoqLinks(BaseModel):
+    links: Annotated[dict[Annotated[str, Field(max_length=6)], Annotated[list[Annotated[str, Field(max_length=40)]],
+                     Field(max_length=20)]], Field(max_length=5000)] = {}
+    accept_suggestions: bool = False
+
+
+def _boq_public(cid: int, p: dict) -> dict:
+    from . import boq
+    with projects.scope(p):
+        acts = load_schedule()
+    return boq.public(projects.schedule_data(cid, p["id"])["boq"], acts)
+
+
+def _relink_boq(cid: int, p: dict) -> None:
+    """After a new baseline: links to activities that are gone are suggested afresh (and must be accepted again)."""
+    from . import boq
+    data = projects.schedule_data(cid, p["id"])["boq"]
+    if not data:
+        return
+    with projects.scope({**p, "id": None}):    # the plain schedule, without the BOQ overlay
+        acts = load_schedule()
+    boq.suggest(data["items"], acts)
+    projects.set_schedule_data(cid, p["id"], boq=data)
+
+
+@app.get("/api/projects/{pid}/boq")
+def project_boq(pid: int, user: User):
+    p = own_project(user, pid)
+    return ok(_boq_public(user["company_id"], p))
+
+
+@app.post("/api/projects/{pid}/boq")
+async def project_boq_upload(pid: int, user: User, file: UploadFile = File(...)):
+    """Read a priced BOQ (.xlsx or .csv) and suggest which activity each item belongs to."""
+    from . import boq
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    name = (file.filename or "").lower()
+    if not name.endswith((".xlsx", ".xlsm", ".csv")):
+        raise HTTPException(400, "Upload the priced BOQ as an Excel .xlsx workbook or a .csv file.")
+    throttle(f"upload:{user['id']}", 20, 600)
+    tmp = await _receive_upload(file, "schedule" if name.endswith(".csv") else "xlsx", workspace_dir(cid, p["id"]))
+    try:
+        data = await run_in_threadpool(boq.read_boq, tmp, file.filename or "boq")
+    except Exception as exc:
+        msg = str(exc) if isinstance(exc, ValueError) else "the workbook could not be read"
+        raise HTTPException(400, f"BOQ rejected: {msg[:300]}") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+    with projects.scope({**p, "id": None}):
+        acts = load_schedule()
+    boq.suggest(data["items"], acts)
+    projects.set_schedule_data(cid, p["id"], boq=data)
+    return ok(_boq_public(cid, p))
+
+
+@app.post("/api/projects/{pid}/boq/links")
+def project_boq_links(pid: int, req: BoqLinks, user: User):
+    """Link items to activities by hand ({item: [activity ids]}, [] unlinks) and/or accept every suggestion."""
+    from . import boq
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    data = projects.schedule_data(cid, p["id"])["boq"]
+    if not data:
+        raise HTTPException(404, "No BOQ for this project yet.")
+    with projects.scope({**p, "id": None}):
+        ids = {a.id for a in load_schedule()}
+    try:
+        boq.set_links(data["items"], req.links, ids)
+    except ValueError as exc:
+        raise HTTPException(400, "Bad item number.") from exc
+    if req.accept_suggestions:
+        boq.accept_suggestions(data["items"])
+    projects.set_schedule_data(cid, p["id"], boq=data)
+    return ok(_boq_public(cid, p))
+
+
+@app.delete("/api/projects/{pid}/boq")
+def project_boq_delete(pid: int, user: User):
+    p = own_project(user, pid)
+    projects.set_schedule_data(user["company_id"], p["id"], boq=None)
+    return ok({"loaded": False})
 
 
 @app.post("/api/projects/{pid}/site-link")

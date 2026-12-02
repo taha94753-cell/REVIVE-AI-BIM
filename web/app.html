@@ -353,6 +353,31 @@
         <button type="button" class="btn ghost" id="reset-sched">Use the demo schedule</button>
       </div>
     </div>
+    <div class="panel boq" id="boq">
+      <div class="row-head"><h3>Bill of quantities</h3><span class="fine" style="margin:0" id="boq-status">No BOQ yet</span></div>
+      <p class="muted">Upload the priced BOQ and link its items to the schedule activities. The linked amounts become each activity's budget, so progress is weighted by cost, and they price the crash cost of every activity the recovery plan accelerates.</p>
+      <div class="twin-actions">
+        <label class="btn ghost file">Upload priced BOQ (.xlsx or .csv)<input type="file" id="boq-file" accept=".xlsx,.xlsm,.csv" hidden></label>
+        <button type="button" class="btn ghost" id="boq-accept" hidden>Accept the suggested links</button>
+        <button type="button" class="btn ghost" id="boq-remove" hidden>Remove the BOQ</button>
+      </div>
+      <div class="dl-notes" id="boq-notes"></div>
+      <dl class="dl-kpis" id="boq-kpis" hidden></dl>
+      <details class="formulation" id="boq-items-wrap" hidden><summary>Items and the activities they belong to</summary>
+        <div class="prog-top"><label>Show<select id="boq-filter"><option value="all">All items</option><option value="suggested">Suggested links to check</option><option value="none">Items not linked</option><option value="used">Linked items</option></select></label></div>
+        <datalist id="boq-acts"></datalist>
+        <div class="table-wrap"><table class="grid" id="boq-items"><thead><tr><th>Item</th><th class="n">Amount</th><th>Activities (ids, separated by ;)</th><th>Link</th></tr></thead><tbody></tbody></table></div>
+        <p class="fine" id="boq-items-fine"></p>
+      </details>
+      <details class="formulation" id="boq-acts-wrap" hidden><summary>Budget and crash cost per activity from the BOQ</summary>
+        <div class="table-wrap"><table class="grid" id="boq-act-table"><thead><tr><th>Activity</th><th class="n">BOQ amount</th><th class="n">Labour and plant</th><th class="n">Crash cost per day</th></tr></thead><tbody></tbody></table></div>
+      </details>
+      <details class="formulation"><summary>How the BOQ is used</summary><ul class="plain">
+        <li><b>Reading</b>: every sheet with Description, Quantity and Rate (or Amount) columns is a bill. Summary sheets, headings and total rows are skipped, so nothing is counted twice. An "Activity" column links items directly; a "Labour and plant %" column gives each rate's labour and plant share.</li>
+        <li><b>Links</b>: without an Activity column REVIVE suggests links from construction keywords. A suggestion is not used until you accept it. An item linked to several activities is split by their durations.</li>
+        <li><b>Budgets</b>: when the schedule file itself carries no cost, the linked BOQ amounts weight progress, S-curves and cash flow by cost.</li>
+        <li><b>Crash cost per day</b> = labour and plant amount &times; acceleration premium &divide; duration. Materials cost the same however fast they go in. The premium and the labour and plant shares by trade are assumptions in config.yaml, marked VERIFY: set them from your contract and rate analysis.</li></ul></details>
+    </div>
     <form class="controls" id="rec-form">
       <label>Liquidated damages per day (PKR)<input type="number" id="ld" min="0" step="10000"></label>
       <label>Recovery budget cap (PKR, optional)<input type="number" id="budget" min="0" step="100000" placeholder="No cap"></label>
