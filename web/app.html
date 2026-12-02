@@ -371,6 +371,21 @@
           <div class="form-actions"><button class="btn primary" type="submit">Save the assumptions</button></div>
         </form>
       </details>
+      <details class="formulation" id="boq-meas-wrap" hidden><summary>Measured progress (quantities to date)</summary>
+        <p class="muted">Upload the measurement of work done, as in an interim payment certificate: the BOQ with a cumulative "Qty to date" or "Amount to date" column, or REVIVE's template filled in. Each activity's % complete becomes its value done over its BOQ amount, and the measurement is kept as a dated progress update.</p>
+        <p><button type="button" class="btn ghost sm" id="boq-template">Download the measurement template (.csv)</button></p>
+        <form id="boq-meas-form">
+          <div class="prog-top">
+            <label>Measurement (.xlsx, .xls, .csv)<input type="file" id="boq-meas-file" accept=".xlsx,.xlsm,.xls,.csv" required></label>
+            <label>Status date<input type="date" id="boq-meas-date"></label>
+          </div>
+          <div class="prog-top">
+            <label>Contract time elapsed (%)<input type="number" id="boq-meas-elapsed" min="0" max="300" step="1" placeholder="worked out from the dates"></label>
+            <div class="form-actions" style="align-self:end"><button class="btn primary" type="submit" id="boq-meas-go">Upload measurement</button></div>
+          </div>
+        </form>
+        <p class="fine" id="boq-meas-result"></p>
+      </details>
       <details class="formulation" id="boq-unpriced-wrap" hidden><summary id="boq-unpriced-sum">Activities without BOQ money</summary>
         <p class="muted">These activities have no BOQ item linked to them, so they carry no budget and keep the schedule's own crash cost. Link items to them in the list below.</p>
         <ul class="plain" id="boq-unpriced"></ul>
@@ -387,6 +402,7 @@
       <details class="formulation"><summary>How the BOQ is used</summary><ul class="plain">
         <li><b>Reading</b>: every sheet with Description, Quantity and Rate (or Amount) columns is a bill, in .xlsx, .xls or .csv; a header split over two rows is read as one. Summary sheets, headings and total rows are skipped, so nothing is counted twice. An "Activity" column links items directly; a "Labour and plant %" column gives each rate's labour and plant share.</li>
         <li><b>Links</b>: without an Activity column REVIVE suggests links from construction keywords, using the item a "Ditto" row repeats and, when the description alone finds nothing, the section heading above it. Items that only name a trade (reinforcement, formwork) are spread over every activity of that trade. Provisional sums, prime cost sums, dayworks and contingencies are never suggested. A suggestion is not used until you accept it. An item linked to several activities is split by their durations.</li>
+        <li><b>Measured progress</b>: an item's share done is its quantity to date over its BOQ quantity (capped at 100%; more is flagged as a possible variation). Its value done fills its activities in planned order, so 40% of the masonry completes the ground floor before the first floor. Activities without BOQ money are not measured and are assumed to follow the plan. Measured value is not actual cost, so it never gives a CPI.</li>
         <li><b>Budgets</b>: when the schedule file itself carries no cost, the linked BOQ amounts weight progress, S-curves and cash flow by cost.</li>
         <li><b>Crash cost per day</b> = labour and plant amount &times; acceleration premium &divide; duration. Materials cost the same however fast they go in. The premium and the labour and plant shares by trade are assumptions in config.yaml, marked VERIFY: set them from your contract and rate analysis.</li></ul></details>
     </div>

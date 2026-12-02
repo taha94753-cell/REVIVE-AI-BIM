@@ -331,7 +331,7 @@ def analyse(project: dict, acts) -> dict:
     for i, u in enumerate(updates):
         st = status(acts, base, w, basis, bac, u.get("pct") or {}, u.get("actual") or {}, u.get("elapsed_pct") or 0)
         history.append({"index": i, "as_of": u.get("as_of"), "file": u.get("file"), "format": u.get("format"),
-                        "uploaded_at": u.get("uploaded_at"), "compare": u.get("compare"), **st})
+                        "uploaded_at": u.get("uploaded_at"), "compare": u.get("compare"), "measured": u.get("measured"), **st})
     latest = history[-1] if history else None
     suggested = None
     if latest and latest.get("spi") is not None:
@@ -341,11 +341,17 @@ def analyse(project: dict, acts) -> dict:
                 suggested = {"gate": gate, "as_of": latest["as_of"], "inputs": {f"spi_{k}": _r(_clamp(latest["spi"], 0.2, 1.5), 2)}}
                 if latest.get("cpi") is not None:
                     suggested["inputs"][f"cpi_{k}"] = _r(_clamp(latest["cpi"], 0.2, 1.5), 2)
+                if latest.get("measured"):        # measured value of work done, as a share of the BOQ
+                    suggested["inputs"][f"cert_{k}"] = _r(_clamp(latest["measured"]["value_pct"], 0, 100), 1)
     notes = []
     if basis == "duration":
         notes.append("Progress is weighted by activity duration because the schedule is not cost-loaded. "
                      "Upload a cost-loaded P6 or MS Project file, or a priced BOQ linked to the activities "
                      "(Recovery sheet), to get earned value in money, CPI and cash flow.")
+    if latest and latest.get("measured") and latest["measured"].get("unmeasured"):
+        um = latest["measured"]["unmeasured"]
+        notes.append(f"The latest update is a BOQ measurement. {len(um)} activities carry no BOQ money "
+                     f"({', '.join(um[:6])}{'...' if len(um) > 6 else ''}), so they are assumed to follow the plan.")
     if latest and (latest.get("compare") or {}).get("revised"):
         c = latest["compare"]
         notes.append(f"The latest update differs from the baseline programme: {c['added']} activities added, "

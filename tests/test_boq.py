@@ -1,6 +1,7 @@
 """Bill of quantities: reading, linking items to activities, budgets for cost-weighted progress, crash costs."""
 import io
 
+import pytest
 from openpyxl import Workbook
 
 from revive import boq
@@ -189,3 +190,57 @@ def test_contract_assumptions_replace_the_defaults_and_coverage_is_listed(client
     assert client.post(f"/api/projects/{pid}/boq/assumptions", json={"acceleration_premium_pct": 900}).status_code == 422
     bad = client.post(f"/api/projects/{pid}/boq", files={"file": ("boq.xls", b"not an xls", "application/octet-stream")})
     assert bad.status_code == 400
+
+
+def _fill(template: str, done: dict) -> bytes:
+    """Fill "Qty to date" in REVIVE's measurement template: done = {item no: share of the BOQ quantity}."""
+    import csv as _csv
+    rows = list(_csv.reader(io.StringIO(template)))
+    for r in rows[1:]:
+        if r[2] in done and r[5]:
+            r[7] = f"{float(r[5]) * done[r[2]]:g}"
+    buf = io.StringIO()
+    _csv.writer(buf).writerows(rows)
+    return buf.getvalue().encode()
+
+
+def test_measurement_fills_repeated_work_in_planned_order(tmp_path):
+    acts = load_schedule()
+    d = read(tmp_path, b"Description,Qty,Rate,Activity\nBrick masonry,100,1000,A13;A14;A15;A16\n"
+                       b"Roof waterproofing,10,1000,A17\nExtra excavation,5,1000,A02\n", "b.csv")
+    sheet = tmp_path / "m.csv"
+    sheet.write_text("Description,Qty to date\nBrick masonry,40\nRoof waterproofing,15\nSomething else,3\n")
+    m = boq.read_measurement(sheet, "m.csv", d)
+    assert m["report"]["matched"] == 2 and m["report"]["unmatched"] == 1 and m["report"]["over_measured"] == 1
+    from revive.scheduling import cpm
+    r = boq.measured_progress(d, m["done"], acts, cpm(acts)["es"])
+    # masonry 40 % of 82 days of work: the ground floor (22 d) is full before level 1 starts filling
+    assert r["pct"]["A13"] == 100 and 0 < r["pct"]["A14"] < 100 and r["pct"]["A16"] == 0
+    assert r["pct"]["A17"] == 100 and r["pct"]["A02"] == 0           # over-measurement is capped; unmeasured is 0
+    assert r["value"] == 40_000 + 10_000 and "A01" in r["unmeasured"]
+    with pytest.raises(ValueError):
+        bad = tmp_path / "x.csv"
+        bad.write_text("Description,Qty\nBrick masonry,40\n")
+        boq.read_measurement(bad, "x.csv", d)                       # no cumulative column
+
+
+def test_measurement_becomes_a_dated_progress_update(client, other):
+    pid = new_project(client)["id"]
+    client.post(f"/api/projects/{pid}/boq", files={"file": ("boq.xlsx", workbook(activity_column=True), "application/octet-stream")})
+    client.post(f"/api/projects/{pid}/boq/links", json={"accept_suggestions": True})
+    t = client.get(f"/api/projects/{pid}/boq/measurement-template")
+    assert t.status_code == 200 and t.headers["content-type"].startswith("text/csv") and "Qty to date" in t.text
+    assert other.get(f"/api/projects/{pid}/boq/measurement-template").status_code == 404
+    sheet = _fill(t.text, {"1.1": 1.0, "2.2": 0.5})
+    r = client.post(f"/api/projects/{pid}/boq/measurement", data={"as_of": "2026-03-01", "elapsed_pct": "25"},
+                    files={"file": ("m.csv", sheet, "text/csv")})
+    assert r.status_code == 200, r.text
+    sa = r.json()
+    u = sa["history"][-1]
+    assert u["format"] == "BOQ measurement" and u["cpi"] is None          # measured value is never actual cost
+    assert u["measured"]["value"] == 1_000_000 + 1_000_000                 # 100 % of 1.1 and 50 % of 2.2
+    assert sa["suggested_inputs"]["inputs"]["cert_25"] == round(100 * 2_000_000 / 6_600_000, 1)
+    assert any("BOQ measurement" in n for n in sa["notes"])
+    prog = client.get(f"/api/projects/{pid}").json()["progress"]
+    assert prog["activities"]["A02"] == 100 and prog["activities"]["A03"] == 50
+    assert other.post(f"/api/projects/{pid}/boq/measurement", files={"file": ("m.csv", sheet, "text/csv")}).status_code == 404

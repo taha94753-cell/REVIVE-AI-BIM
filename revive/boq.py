@@ -26,6 +26,16 @@ Linking items to activities
     only after a person accepts it (source "confirmed"); until then it is shown but not used.
   * An item linked to several activities is split between them in proportion to their durations.
 
+Measured progress (read_measurement, measured_progress)
+  A measurement sheet is the BOQ with a cumulative "Qty to date" (or "Amount to date") column, as in an
+  interim payment certificate, or REVIVE's own template. Rows are matched to the stored items by REVIVE item
+  number, then bill and item number, then description. Each item's share done is quantity to date / BOQ
+  quantity (capped at 100 %, over-measurement counted as possible variations); items not in the sheet count
+  as not started. The value done is given to the item's activities in planned order (earliest start first),
+  so 40 % of the masonry fills the ground floor before the first floor. An activity's % complete = its value
+  done / its BOQ amount. Activities without BOQ money are not measured; the analysis assumes they follow the
+  plan and says so. Measured value is not actual cost, so it never yields a CPI.
+
 Crash cost (assumptions in config.yaml, marked VERIFY)
   Accelerating activity i by y days means doing the share y / d_i of its labour and plant work on
   overtime, extra shifts or extra crews, which costs `acceleration_premium` more than the BOQ rate:
@@ -47,6 +57,17 @@ from .config import load_config
 
 HEAD_SCAN = 40
 SKIP_WORDS = ("total", "carried forward", "carried to", "brought forward", "b/f", "c/f", "summary", "sub total")
+# cumulative columns of a measurement sheet (matched before the BOQ's own quantity and amount)
+DONE_COLS = {
+    "rid": ("revive item",),
+    "qty_done": ("qty to date", "quantity to date", "cumulative quantity", "cumulative qty", "executed quantity",
+                 "executed qty", "qty done", "quantity done", "measured quantity", "measured qty", "upto date qty",
+                 "up to date qty", "up to date quantity", "upto date quantity", "work done qty", "total qty to date"),
+    "amt_done": ("amount to date", "value to date", "cumulative amount", "cumulative value", "amount done",
+                 "work done amount", "up to date amount", "upto date amount", "executed amount", "total amount to date"),
+}
+DONE_HINTS = ("to date", "cumulative", "executed", "done", "measured", "previous", "this bill", "this ipc", "this period")
+
 COLS = {
     "no": ("item no", "item", "s no", "sr no", "s/no", "sno", "ref", "item ref", "boq item", "no"),
     "desc": ("description", "item description", "description of item", "description of work", "particulars",
@@ -121,29 +142,40 @@ def _num(v) -> float | None:
 PREFIX_KEYS = ("desc", "lp", "qty", "rate", "amount")
 
 
-def _match_header(cells: list[str]) -> dict | None:
+def _boq_header(found: dict) -> bool:
+    return "desc" in found and "qty" in found and ("rate" in found or "amount" in found)
+
+
+def _measurement_header(found: dict) -> bool:
+    return ("qty_done" in found or "amt_done" in found) and ("desc" in found or "rid" in found or "no" in found)
+
+
+def _match_header(cells: list[str], need=_boq_header) -> dict | None:
     found: dict[str, int] = {}
-    for key, names in COLS.items():
+    for key, names in {**DONE_COLS, **COLS}.items():
+        done_key = key in DONE_COLS
         for j, c in enumerate(cells):
             if not c or j in found.values() or "word" in c:
                 continue
+            if not done_key and any(h in c for h in DONE_HINTS):
+                continue          # "Qty to date" is never the BOQ quantity
             if c in names or (key in PREFIX_KEYS and any(c.startswith(n + " ") for n in names)):
                 found[key] = j
                 break
-    return found if "desc" in found and "qty" in found and ("rate" in found or "amount" in found) else None
+    return found if need(found) else None
 
 
-def _find_header(rows: list[list]) -> tuple[int, dict] | None:
+def _find_header(rows: list[list], need=_boq_header) -> tuple[int, dict] | None:
     """(first data row, columns). Tries each row alone, then each row joined to the one below it."""
     for r, row in enumerate(rows[:HEAD_SCAN]):
-        found = _match_header([_norm(c) for c in row])
+        found = _match_header([_norm(c) for c in row], need)
         if found:
             return r + 1, found
         if r + 1 < len(rows):
             below = rows[r + 1]
             width = max(len(row), len(below))
             cell = lambda rr, j: rr[j] if j < len(rr) and rr[j] is not None else ""
-            found = _match_header([_norm(f"{cell(row, j)} {cell(below, j)}") for j in range(width)])
+            found = _match_header([_norm(f"{cell(row, j)} {cell(below, j)}") for j in range(width)], need)
             if found:
                 return r + 2, found
     return None
@@ -246,18 +278,21 @@ def _rows_csv(path: Path) -> list[tuple[str, list[list]]]:
     return [("Bill", [row[:40] for row in csv.reader(io.StringIO(text))][:20001])]
 
 
+def _sheets(path: Path, filename: str) -> list[tuple[str, list[list]]]:
+    ext = Path(filename or path.name).suffix.lower()
+    if ext in (".xlsx", ".xlsm"):
+        return _rows_xlsx(path)
+    if ext == ".xls":
+        return _rows_xls(path)
+    if ext == ".csv":
+        return _rows_csv(path)
+    raise ValueError("Upload an Excel workbook (.xlsx or .xls) or a .csv file.")
+
+
 def read_boq(path: Path, filename: str = "") -> dict:
     """{"file", "uploaded_at", "items": [...], "report": {...}}. Raises ValueError when no priced item is found."""
     path = Path(path)
-    ext = Path(filename or path.name).suffix.lower()
-    if ext in (".xlsx", ".xlsm"):
-        sheets = _rows_xlsx(path)
-    elif ext == ".xls":
-        sheets = _rows_xls(path)
-    elif ext == ".csv":
-        sheets = _rows_csv(path)
-    else:
-        raise ValueError("Upload the BOQ as an Excel workbook (.xlsx or .xls) or a .csv file.")
+    sheets = _sheets(path, filename)
     report = {"sheets_read": [], "sheets_skipped": [], "total_rows_skipped": 0, "heading_rows_skipped": 0,
               "amount_mismatches": 0, "truncated": False}
     items: list[dict] = []
@@ -518,3 +553,108 @@ def public(boq: dict | None, acts) -> dict:
             "choices": [{"id": a.id, "name": a.name} for a in acts],
             "items": [{k: i[k] for k in ("n", "bill", "no", "desc", "unit", "qty", "rate", "amount", "activities", "source")}
                       for i in items]}
+
+
+# ------------------------------------------------------------------ measured progress
+def template_csv(boq: dict) -> str:
+    """The BOQ as a measurement sheet: fill "Qty to date" (or "Amount to date") and upload it back."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["REVIVE item", "Bill", "Item No", "Description", "Unit", "Qty", "Amount", "Qty to date", "Amount to date"])
+    for it in boq.get("items") or []:
+        w.writerow([it["n"], it["bill"], it["no"], it["desc"], it["unit"],
+                    "" if it["qty"] is None else f"{it['qty']:g}", f"{it['amount']:.2f}", "", ""])
+    return buf.getvalue()
+
+
+def _key(s) -> str:
+    return _norm(s)
+
+
+def read_measurement(path: Path, filename: str, boq: dict) -> dict:
+    """{"done": {item n: share done 0..1}, "report": {...}} from a measurement sheet (see the module note)."""
+    items = boq.get("items") or []
+    by_n = {it["n"]: it for it in items}
+    by_bill_no = {(_key(it["bill"]), _key(it["no"])): it["n"] for it in items if it["no"]}
+    nos: dict[str, list[int]] = {}
+    descs: dict[str, list[int]] = {}
+    for it in items:
+        if it["no"]:
+            nos.setdefault(_key(it["no"]), []).append(it["n"])
+        descs.setdefault(_key(it["desc"]), []).append(it["n"])
+    done: dict[int, float] = {}
+    rep = {"rows": 0, "matched": 0, "unmatched": 0, "over_measured": 0, "sheets_read": []}
+    for title, rows in _sheets(Path(path), filename):
+        head = _find_header(rows, _measurement_header)
+        if head is None:
+            continue
+        start, col = head
+        rep["sheets_read"].append(title)
+        cell = lambda row, k: row[col[k]] if k in col and col[k] < len(row) else None
+        for row in rows[start:]:
+            qd, ad = _num(cell(row, "qty_done")), _num(cell(row, "amt_done"))
+            if qd is None and ad is None:
+                continue
+            rep["rows"] += 1
+            n = None
+            rid = _num(cell(row, "rid"))
+            if rid is not None and int(rid) in by_n:
+                n = int(rid)
+            no, desc = _key(cell(row, "no")), _key(cell(row, "desc"))
+            if n is None and no:
+                n = by_bill_no.get((_key(title), no))
+                if n is None and len(nos.get(no, [])) == 1:
+                    n = nos[no][0]
+            if n is None and desc and len(descs.get(desc, [])) == 1:
+                n = descs[desc][0]
+            if n is None:
+                rep["unmatched"] += 1
+                continue
+            it = by_n[n]
+            if qd is not None and it.get("qty"):
+                share = qd / it["qty"]
+            elif ad is not None and it["amount"]:
+                share = ad / it["amount"]
+            else:
+                rep["unmatched"] += 1
+                continue
+            if share > 1.0 + 1e-9:
+                rep["over_measured"] += 1
+            done[n] = max(0.0, min(1.0, share))
+            rep["matched"] += 1
+    if not rep["sheets_read"]:
+        raise ValueError("No measurement column found. Add a cumulative column such as \"Qty to date\" or "
+                         "\"Amount to date\" next to the items, or fill in REVIVE's measurement template.")
+    if not rep["matched"]:
+        raise ValueError("None of the measured rows match the project's BOQ items. Use the same BOQ (item numbers "
+                         "and descriptions) or REVIVE's measurement template.")
+    return {"done": done, "report": rep}
+
+
+def measured_progress(boq: dict, done: dict, acts, es: dict) -> dict:
+    """% complete per activity from item shares done, filling each item's activities in planned order."""
+    by_id = {a.id: a for a in acts}
+    amount: dict[str, float] = {}
+    value: dict[str, float] = {}
+    total_done = 0.0
+    for it in boq.get("items") or []:
+        frac = float(done.get(it["n"], done.get(str(it["n"]), 0.0)) or 0.0)
+        total_done += frac * it["amount"]
+        if not used(it):
+            continue
+        members = sorted((by_id[i] for i in it["activities"] if i in by_id), key=lambda a: (es.get(a.id, 0.0), a.id))
+        if not members:
+            continue
+        span = sum(max(a.duration, 0.0) for a in members)
+        left = frac * it["amount"]
+        for a in members:
+            share = it["amount"] * ((max(a.duration, 0.0) / span) if span > 0 else 1.0 / len(members))
+            amount[a.id] = amount.get(a.id, 0.0) + share
+            take = min(share, left)
+            value[a.id] = value.get(a.id, 0.0) + take
+            left -= take
+    pct = {i: round(100.0 * value.get(i, 0.0) / amt, 1) for i, amt in amount.items() if amt > 0}
+    boq_total = sum(it["amount"] for it in boq.get("items") or []) or 1.0
+    unmeasured = [a.id for a in acts if a.duration > 0 and a.id not in pct]
+    return {"pct": pct, "value": round(total_done, 2), "boq_total": round(boq_total, 2),
+            "value_pct": round(100.0 * total_done / boq_total, 1), "unmeasured": unmeasured}

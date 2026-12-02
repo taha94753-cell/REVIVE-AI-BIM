@@ -26,7 +26,7 @@ import secrets
 import shutil
 import time
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -1209,6 +1209,65 @@ def project_boq_assumptions(pid: int, req: BoqAssumptions, user: User):
     boq.set_assumptions(data, prem, {k: (None if v is None else v / 100.0) for k, v in req.labour_plant_share_pct.items()})
     projects.set_schedule_data(cid, p["id"], boq=data)
     return ok(_boq_public(cid, p))
+
+
+@app.get("/api/projects/{pid}/boq/measurement-template")
+def project_boq_template(pid: int, user: User):
+    """The BOQ as a CSV measurement sheet: fill "Qty to date" and upload it back."""
+    from . import boq
+    p = own_project(user, pid)
+    data = projects.schedule_data(user["company_id"], p["id"])["boq"]
+    if not data:
+        raise HTTPException(404, "No BOQ for this project yet.")
+    return Response(boq.template_csv(data), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="revive_measurement.csv"'})
+
+
+@app.post("/api/projects/{pid}/boq/measurement")
+async def project_boq_measurement(pid: int, user: User, file: UploadFile = File(...),
+                                  as_of: Annotated[str | None, Form(max_length=10)] = None,
+                                  elapsed_pct: Annotated[float | None, Form(ge=0, le=300)] = None):
+    """Measured quantities to date -> % complete per activity, kept as a dated progress update (never a CPI)."""
+    from . import boq
+    from . import schedule_analysis as sa
+    p = own_project(user, pid)
+    cid = user["company_id"]
+    sd = projects.schedule_data(cid, p["id"])
+    if not sd["boq"]:
+        raise HTTPException(404, "No BOQ for this project yet.")
+    name = (file.filename or "").lower()
+    if not name.endswith((".xlsx", ".xlsm", ".xls", ".csv")):
+        raise HTTPException(400, "Upload the measurement as an Excel workbook (.xlsx or .xls) or a .csv file.")
+    throttle(f"upload:{user['id']}", 20, 600)
+    kind = "schedule" if name.endswith(".csv") else "xls" if name.endswith(".xls") else "xlsx"
+    tmp = await _receive_upload(file, kind, workspace_dir(cid, p["id"]))
+    try:
+        meas = await run_in_threadpool(boq.read_measurement, tmp, file.filename or "measurement", sd["boq"])
+    except Exception as exc:
+        msg = str(exc) if isinstance(exc, ValueError) else "the file could not be read"
+        raise HTTPException(400, f"Measurement rejected: {msg[:300]}") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+    with projects.scope(p):
+        acts = load_schedule()
+        base = cpm(acts)
+    prog = boq.measured_progress(sd["boq"], meas["done"], acts, base["es"])
+    if not prog["pct"]:
+        raise HTTPException(400, "No measured item is linked to a schedule activity yet. Link the BOQ items first.")
+    status_date = projects.clean_date(as_of) or date.today().isoformat()
+    elapsed = elapsed_pct if elapsed_pct is not None else sa.elapsed_pct(p, status_date, sd["loading"], None, base["finish"])
+    if elapsed is None:
+        raise HTTPException(400, "The share of contract time elapsed could not be worked out. Enter it with the upload, "
+                                 "or set the project's start date and contract duration.")
+    snap = {"as_of": status_date, "elapsed_pct": round(float(elapsed), 1),
+            "uploaded_at": datetime.now().isoformat(timespec="seconds"), "file": (file.filename or "measurement")[:120],
+            "format": "BOQ measurement", "pct": prog["pct"], "actual": {}, "compare": sa.compare(acts, acts),
+            "measured": {k: prog[k] for k in ("value", "boq_total", "value_pct", "unmeasured")} | {"report": meas["report"]}}
+    updates = [u for u in sd["schedule_updates"] if u.get("as_of") != status_date] + [snap]   # one update per status date
+    updates = sorted(updates, key=lambda u: u.get("as_of") or "")[-sa.MAX_UPDATES:]
+    projects.set_schedule_data(cid, p["id"], schedule_updates=updates)
+    p = projects.update(cid, p["id"], progress=sa.progress_from(updates[-1]))
+    return ok(_schedule_analysis(cid, p))
 
 
 @app.delete("/api/projects/{pid}/boq")

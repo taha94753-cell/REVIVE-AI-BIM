@@ -532,6 +532,7 @@ function renderBoq() {
   $('#boq-kpis').hidden = $('#boq-items-wrap').hidden = !on;
   $('#boq-acts-wrap').hidden = !on || !b.activities.length;
   $('#boq-asm-wrap').hidden = !on;
+  $('#boq-meas-wrap').hidden = !on;
   $('#boq-unpriced-wrap').hidden = !on || !b.unpriced.length;
   if (!on) {
     $('#boq-status').textContent = S.project ? 'No BOQ yet' : 'Open a project to upload its BOQ';
@@ -615,6 +616,35 @@ async function saveBoqAssumptions(e) {
     renderBoq(); afterBoqChanged();
     toast('Crash cost assumptions saved for this contract. The recovery plan is re-optimised.', 'ok');
   } catch (err) { report(err); }
+}
+
+async function downloadBoqTemplate() {
+  try {
+    const r = await rawFetch(`/projects/${S.project.id}/boq/measurement-template`);
+    if (!r.ok) throw new Error((await r.json()).detail);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = 'revive_measurement.csv';
+    a.click(); URL.revokeObjectURL(a.href);
+  } catch (e) { report(e); }
+}
+
+async function submitMeasurement(e) {
+  e.preventDefault();
+  const f = $('#boq-meas-file').files[0];
+  if (!f || !S.project) return;
+  const btn = $('#boq-meas-go');
+  btn.disabled = true;
+  try {
+    S.sched = await upload(`/projects/${S.project.id}/boq/measurement`, f, { fields: { as_of: $('#boq-meas-date').value, elapsed_pct: $('#boq-meas-elapsed').value } });
+    $('#boq-meas-form').reset();
+    const m = S.sched.history[S.sched.history.length - 1]?.measured;
+    if (m) $('#boq-meas-result').textContent = `${m.report.matched} items matched${m.report.unmatched ? `, ${m.report.unmatched} not found in the BOQ` : ''}${m.report.over_measured ? `, ${m.report.over_measured} measured beyond the BOQ quantity (possible variations)` : ''}. Value of work done: ${fmt.pkr(m.value)}, ${fmt.num(m.value_pct, 1)}% of the BOQ.`;
+    renderSched(); loadProjects();
+    S.delay = await api(`/projects/${S.project.id}/delay`);
+    renderDelay();
+    toast('Measurement read. % complete per activity, SPI and the current delay are re-measured.', 'ok');
+  } catch (err) { report(err); } finally { btn.disabled = false; }
 }
 
 async function removeBoq() {
@@ -1477,13 +1507,13 @@ function renderSched() {
   const h = a.history;
   $('#sched-trend').hidden = h.length < 2;
   if (h.length >= 2) C.indexTrend($('#sched-trend'), h);
-  $('#sched-updates tbody').innerHTML = h.length ? h.map(u => `<tr><td><b>${esc(u.as_of)}</b><br><small class="muted">${esc(u.file || '')}${u.compare?.revised ? ' <span class="tag demo">programme changed</span>' : ''}</small></td>
+  $('#sched-updates tbody').innerHTML = h.length ? h.map(u => `<tr><td><b>${esc(u.as_of)}</b><br><small class="muted">${esc(u.file || '')}${u.measured ? ` <span class="tag">measured ${fmt.num(u.measured.value_pct, 1)}% of BOQ</span>` : ''}${u.compare?.revised ? ' <span class="tag demo">programme changed</span>' : ''}</small></td>
     <td class="n">${fmt.num(u.elapsed_pct, 0)}%</td><td class="n">${fmt.num(u.ev_pct, 1)}%</td><td class="n">${fmt.num(u.spi, 2)}</td><td class="n">${u.cpi == null ? 'n/a' : fmt.num(u.cpi, 2)}</td>
     <td class="n"><button type="button" class="btn ghost sm" data-del="${u.index}" aria-label="Remove the update of ${esc(u.as_of)}">Remove</button></td></tr>`).join('')
     : '<tr><td colspan="6" class="muted">No progress update yet. The baseline alone gives the plan; an update gives SPI and CPI.</td></tr>';
   $$('#sched-updates [data-del]').forEach(b => b.addEventListener('click', () => removeUpdate(Number(b.dataset.del))));
   const sg = a.suggested_inputs;
-  $('#sched-suggest').innerHTML = sg ? `<p class="note"><span>The update of ${esc(sg.as_of)} sits at the ${sg.gate === 'G50' ? '50%' : '25%'} checkpoint: ${Object.entries(sg.inputs).map(([key, v]) => `${key.startsWith('spi') ? 'SPI' : 'CPI'} ${fmt.num(v, 2)}`).join(', ')}.</span><button type="button" class="btn ghost sm" id="sched-use">Use in the forecast</button></p>` : '';
+  $('#sched-suggest').innerHTML = sg ? `<p class="note"><span>The update of ${esc(sg.as_of)} sits at the ${sg.gate === 'G50' ? '50%' : '25%'} checkpoint: ${Object.entries(sg.inputs).map(([key, v]) => key.startsWith('cert') ? `measured value ${fmt.num(v, 1)}% of the BOQ` : `${key.startsWith('spi') ? 'SPI' : 'CPI'} ${fmt.num(v, 2)}`).join(', ')}.</span><button type="button" class="btn ghost sm" id="sched-use">Use in the forecast</button></p>` : '';
   if (sg) $('#sched-use').addEventListener('click', () => useSchedInputs(sg));
   $('#sched-method').innerHTML = `<ul class="plain">
     <li><b>Planned work</b>: CPM dates of the baseline. Early curve: every activity on its early dates. Late curve: on its late dates.</li>
@@ -1523,7 +1553,7 @@ function useSchedInputs(sg) {
   Object.entries(sg.inputs).forEach(([key, v]) => { const el = $(`#f-${key}`); if (el) el.value = String(v); });
   syncWhatIf();
   location.hash = '#assess';
-  toast('SPI and CPI from the schedule update are in the form. Check the other answers, then run the forecast.', 'ok');
+  toast('The figures from the update are in the form. Check the other answers, then run the forecast.', 'ok');
 }
 
 /** A thin meter under a figure: the value as a bar, its reference as a tick, and the gap between them in the
@@ -1686,6 +1716,8 @@ function wire() {
   $('#boq-remove').addEventListener('click', removeBoq);
   $('#boq-filter').addEventListener('change', renderBoqItems);
   $('#boq-asm').addEventListener('submit', saveBoqAssumptions);
+  $('#boq-template').addEventListener('click', downloadBoqTemplate);
+  $('#boq-meas-form').addEventListener('submit', submitMeasurement);
   $('#reset-sched').addEventListener('click', () => bimAction('/schedule/reset', 'Back on the demo baseline schedule.'));
   $('#wx-loc').addEventListener('change', () => { S.wxPinned = true; loadWeather(); });
   $('#wx-apply').addEventListener('change', () => { if (S.prediction) runRecovery(); });
