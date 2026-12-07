@@ -45,6 +45,12 @@ training:
   # xgboost = gradient-boosted trees with TreeSHAP.
   # See docs/DATA_NOTES.md before changing this.
   model: forest
+  # Time-overrun model. hybrid = a sign-constrained line on SPI (schema.CORE_DIRECTION) plus a
+  # random forest on what the line misses (forest.HybridModel), no blended rows. Chosen because
+  # it predicts an unseen contractor better at both checkpoints (leave-one-company-out R2
+  # 0.64 -> 0.74 at 25%, 0.73 -> 0.90 at 50%) and leans far less on the scenario rows; it gives
+  # up some random-fold accuracy at 25%. same = use training.model for time as well.
+  time_model: hybrid
   forest:                          # production random forest (revive/forest.py), same settings as the comparison row
     n_estimators: 400
     min_samples_leaf: 2

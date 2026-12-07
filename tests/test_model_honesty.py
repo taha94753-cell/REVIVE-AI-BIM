@@ -161,6 +161,25 @@ def test_forest_contributions_add_up_exactly_and_survive_json(tmp_path):
         assert np.allclose((again.predict(X) if kind == "reg" else again.predict_proba(X)[:, 1]), pred, atol=1e-4)
 
 
+def test_hybrid_contributions_add_up_follow_spi_sign_and_survive_json(tmp_path):
+    from revive.forest import HybridModel
+    from revive.modeling import load_model
+    rng = np.random.default_rng(5)
+    X = pd.DataFrame({"spi_25": rng.uniform(0.5, 1.1, 90), "variations_q1": rng.integers(0, 6, 90).astype(float),
+                      "noise": rng.normal(size=90)})
+    X.loc[::11, "variations_q1"] = np.nan
+    y = 120 - 90 * X["spi_25"] + 3 * X["variations_q1"].fillna(2) + rng.normal(scale=2, size=90)
+    m = HybridModel(signs={"spi_25": -1, "variations_q1": +1}).fit(X, y)
+    base, c = m.contributions(X)
+    assert np.allclose(base + c.sum(axis=1), m.predict(X), atol=1e-6)
+    assert m.line.coef[0] <= 0                                  # SPI up never pushes the line up
+    far = X.iloc[:1].assign(spi_25=0.3)                         # below anything seen in training
+    assert m.predict(far)[0] > y.max() - 5                      # the line carries the forecast beyond the data
+    m.save_model(tmp_path / "time.json")
+    again = load_model(tmp_path / "time.json", "reg")
+    assert isinstance(again, HybridModel) and np.allclose(again.predict(X), m.predict(X), atol=1e-4)
+
+
 def test_production_forecast_parts_add_up():
     from revive.inference import get_predictor
     p = get_predictor()

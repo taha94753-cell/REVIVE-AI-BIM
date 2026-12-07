@@ -1,7 +1,7 @@
 # CLAUDE.md — working on REVIVE
 
 REVIVE is a final-year design project (NUST, civil engineering). It is an AI-BIM decision-support app that:
-- forecasts construction time/cost overrun at 25% or 50% of contract time with a random forest (`forest.py`, `training.model: forest`; the time model is trained with blended rows) on 10/13 core questions (`schema.CORE_KEYS`), scored on the 81 real completed projects, and explains each forecast as exact per-answer SHAP contributions with owned actions (`actions.py`). The sign-constrained linear model (`linear.py`, `CORE_DIRECTION`) stays in the comparison as the simple baseline and is one config line away;
+- forecasts construction time/cost overrun at 25% or 50% of contract time with a random forest (`forest.py`, `training.model: forest`; the time model is `forest.HybridModel`, a sign-constrained SPI line plus a forest on its residuals, `training.time_model: hybrid`, chosen on leave-one-company-out) on 10/13 core questions (`schema.CORE_KEYS`), scored on the 81 real completed projects, and explains each forecast as exact per-answer SHAP contributions with owned actions (`actions.py`). The sign-constrained linear model (`linear.py`, `CORE_DIRECTION`) stays in the comparison as the simple baseline and is one config line away;
 - links the forecast to an IFC model through the schedule (IfcOpenShell);
 - optimises recovery with a linear programme (PuLP/CBC).
 
@@ -10,7 +10,7 @@ The backend is FastAPI; the frontend is plain HTML/CSS/JS with vendored Three.js
 ## Commands
 - Setup: `pip install -r requirements-dev.txt && python -m revive setup`
 - Run: `python -m revive serve --reload` then open http://localhost:8000 (API docs at /docs)
-- Test: `python -m pytest -q` (must stay green; 134 tests)
+- Test: `python -m pytest -q` (must stay green; 135 tests)
 - Security scan: `bandit -r revive` (must report no issues)
 - Retrain: `python -m revive train --sensitivity`
 - External test: `python -m revive evaluate --file <xlsx>`

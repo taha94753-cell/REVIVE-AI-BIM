@@ -49,7 +49,7 @@ from sklearn.svm import SVC, SVR
 from .config import load_config, models_dir, reports_dir
 from .data import load_clean
 from .features import column_to_field, encode, feature_set
-from .forest import FORMAT as FOREST_FORMAT, ForestModel
+from .forest import FORMAT as FOREST_FORMAT, HYBRID_FORMAT, ForestModel, HybridModel
 from .linear import LinearModel
 from .schema import CORE_DIRECTION, FIELD_BY_KEY, LEAKAGE_EXCLUDED
 
@@ -166,6 +166,23 @@ def _reg(params=None):
     return _xgb_reg(params)
 
 
+def time_model_kind() -> str:
+    """training.time_model: hybrid = SPI line + forest on its residuals (HybridModel);
+    same = the time model is the family named by training.model."""
+    return load_config()["training"].get("time_model", "same")
+
+
+def _time_reg(params=None):
+    if time_model_kind() == "hybrid":
+        return HybridModel(signs=_signs_all())
+    return _reg(params)
+
+
+def _signs_all() -> dict:
+    """CORE_DIRECTION, whatever model family is in production (the hybrid's line always follows it)."""
+    return dict(CORE_DIRECTION)
+
+
 def _clf(params=None):
     if model_kind() == "forest":
         return ForestModel("clf")
@@ -181,7 +198,7 @@ def company_groups(df: pd.DataFrame) -> np.ndarray:
 
 def contributions(model, X: pd.DataFrame) -> tuple[float, np.ndarray]:
     """(base value, per-column contributions) for either model family; base + row sum = prediction."""
-    if isinstance(model, (LinearModel, ForestModel)):
+    if isinstance(model, (LinearModel, ForestModel, HybridModel)):
         return model.contributions(X)
     explainer = shap.TreeExplainer(model)
     return float(np.ravel(explainer.expected_value)[0]), np.asarray(explainer.shap_values(X))
@@ -329,6 +346,7 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         "dataset": _dataset_summary(df),
         "high_risk_threshold_pct": tcfg["high_risk_threshold_pct"],
         "model": model_kind(),
+        "time_model": "SPI line (sign-constrained) + random forest on its residuals" if time_model_kind() == "hybrid" else model_kind(),
         "feature_set": feature_set(),
         "sign_constraints": _signs() if model_kind() == "linear" else {},
         "validation": f"Repeated {folds}-fold cross-validation x {reps} repeats (out-of-fold predictions), "
@@ -360,8 +378,9 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
             print(f"[{gate}] {len(X)} projects x {X.shape[1]} encoded columns" + (f", tuned {reg_params}" if tune else ""))
 
         # ---- time overrun -----------------------------------------------
-        blend = model_kind() == "forest"      # blended rows help the trees and hurt the linear model
-        m_time, oof_time = _cv_regression(lambda: _reg(reg_params), X, T["time"], reps, folds, seed, extra=ex_t, blend=blend)
+        # blended rows help a plain forest; the hybrid's line extrapolates by itself and is trained without them
+        blend = model_kind() == "forest" and time_model_kind() != "hybrid"
+        m_time, oof_time = _cv_regression(lambda: _time_reg(reg_params), X, T["time"], reps, folds, seed, extra=ex_t, blend=blend)
         resid = T["time"].to_numpy() - oof_time
         q_lo, q_hi = np.quantile(resid, [0.10, 0.90])
         base_mae = mean_absolute_error(T["time"], np.full(len(T["time"]), T["time"].median()))
@@ -380,7 +399,7 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         majority = max(T["risk"].mean(), 1 - T["risk"].mean())
 
         # ---- leave-one-company-out (does it work for an unseen contractor?) --
-        loco_time, _ = _cv_regression(lambda: _reg(reg_params), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=blend)
+        loco_time, _ = _cv_regression(lambda: _time_reg(reg_params), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=blend)
         loco_risk, _ = _cv_classification(lambda: _clf(), X, T["risk"], 1, folds, seed, groups=groups, extra=ex_r)
         spi_cols = [c for c in X.columns if c.startswith("spi_")]
         if not spi_cols:   # feature_set: all without EVM never happens, but stay safe
@@ -408,7 +427,7 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         Xft, yft = _with_extra(X, T["time"], ex_t)
         if blend:
             Xft, yft = blend_rows(Xft, yft, seed)
-        final_time = _reg(reg_params).fit(Xft, yft)
+        final_time = _time_reg(reg_params).fit(Xft, yft)
         final_cost = _reg().fit(*_with_extra(Xc, yc, ex_c))
         final_risk = _clf().fit(*_with_extra(X, T["risk"], ex_r))
         final_time.save_model(gdir / "time.json")
@@ -459,9 +478,22 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         if compare:
             prod = {"linear": "Linear, core questions (production)",
                     "forest": "Random Forest, blended training rows (production)"}.get(model_kind(), "XGBoost (production)")
+            if time_model_kind() == "hybrid":
+                prod = "SPI line + random forest on residuals (production time model)"
             comparison.append(_comparison_row(gate, "Median baseline", {"mae": {"mean": base_mae, "std": 0}}, None))
             comparison.append(_comparison_row(gate, prod, m_time, m_risk, loco_time, loco_risk))
             comparison.append(_comparison_row(gate, "Linear, SPI only", spi_rand, None, spi_loco))
+            if time_model_kind() == "hybrid" and model_kind() == "forest":
+                # the previous production time model, judged on the same folds
+                r, _ = _cv_regression(lambda: ForestModel("reg"), X, T["time"], reps, folds, seed, extra=ex_t, blend=True)
+                rl, _ = _cv_regression(lambda: ForestModel("reg"), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=True)
+                comparison.append(_comparison_row(gate, "Random Forest, blended training rows (previous production)", r, None, rl))
+                # robustness: the same two time models without the scenario rows
+                for nm, mk, bl in (("SPI line + forest on residuals", lambda: HybridModel(signs=_signs_all()), False),
+                                   ("Random Forest, blended training rows", lambda: ForestModel("reg"), True)):
+                    r, _ = _cv_regression(mk, X, T["time"], reps, folds, seed, blend=bl)
+                    rl, _ = _cv_regression(mk, X, T["time"], 1, folds, seed, groups=groups, blend=bl)
+                    comparison.append(_comparison_row(gate, f"{nm}, without scenario rows", r, None, rl))
             comparison.append(_comparison_row(gate, "Random forest, no SPI or CPI (fallback)",
                                               fb_time, fb_risk, fb_loco, fb_loco_risk))
             # the previous design: XGBoost on every survey answer
@@ -567,6 +599,8 @@ def load_model(path, kind: str):
         d = {}
     if isinstance(d, dict) and d.get("format") == "revive-linear-1":
         return LinearModel.from_dict(d)
+    if isinstance(d, dict) and d.get("format") == HYBRID_FORMAT:
+        return HybridModel.from_dict(d)
     if isinstance(d, dict) and d.get("format") == FOREST_FORMAT:
         return ForestModel.from_dict(d)
     m = xgb.XGBRegressor() if kind == "reg" else xgb.XGBClassifier()

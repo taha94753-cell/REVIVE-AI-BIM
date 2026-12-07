@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-11-14T10:10:39+00:00",
+  "trained_at": "2026-12-07T18:24:33+00:00",
   "training_scope": {
     "include_ongoing": false,
     "include_hypothetical": false
@@ -56,6 +56,7 @@
   },
   "high_risk_threshold_pct": 40,
   "model": "forest",
+  "time_model": "SPI line (sign-constrained) + random forest on its residuals",
   "feature_set": "core",
   "sign_constraints": {},
   "validation": "Repeated 5-fold cross-validation x 3 repeats (out-of-fold predictions), plus leave-one-company-out; final models refitted on all records.",
@@ -83,21 +84,21 @@
       "n_encoded_columns": 10,
       "time_overrun": {
         "mae": {
-          "mean": 4.301,
-          "std": 0.104
+          "mean": 5.174,
+          "std": 0.137
         },
         "rmse": {
-          "mean": 5.758,
-          "std": 0.067
+          "mean": 7.87,
+          "std": 0.088
         },
         "r2": {
-          "mean": 0.917,
-          "std": 0.002
+          "mean": 0.845,
+          "std": 0.003
         },
         "baseline_median_mae": 9.75,
         "interval_80pct_residuals": [
-          -5.28,
-          6.77
+          -7.32,
+          7.24
         ]
       },
       "cost_overrun": {
@@ -140,9 +141,9 @@
       },
       "leave_company_out": {
         "time_overrun": {
-          "mae": 6.071,
-          "rmse": 11.977,
-          "r2": 0.641
+          "mae": 6.845,
+          "rmse": 10.135,
+          "r2": 0.743
         },
         "high_risk_auc": 0.887,
         "spi_only_linear": {
@@ -223,44 +224,44 @@
       },
       "top_drivers": [
         {
-          "key": "late_payments_q1",
-          "label": "IPCs paid more than 30 days late",
-          "mean_abs_shap": 6.988
-        },
-        {
-          "key": "variations_q1",
-          "label": "Variation orders so far",
-          "mean_abs_shap": 6.395
-        },
-        {
           "key": "spi_25",
           "label": "SPI at 25% of time",
-          "mean_abs_shap": 6.111
-        },
-        {
-          "key": "duration_setting",
-          "label": "How the duration was set",
-          "mean_abs_shap": 3.323
+          "mean_abs_shap": 7.308
         },
         {
           "key": "cert_25",
           "label": "Value certified at 25% of time",
-          "mean_abs_shap": 1.288
+          "mean_abs_shap": 1.688
+        },
+        {
+          "key": "late_payments_q1",
+          "label": "IPCs paid more than 30 days late",
+          "mean_abs_shap": 1.48
         },
         {
           "key": "cpi_25",
           "label": "CPI at 25% of time",
-          "mean_abs_shap": 0.801
+          "mean_abs_shap": 1.304
         },
         {
           "key": "planned_months",
           "label": "Original contract duration",
-          "mean_abs_shap": 0.399
+          "mean_abs_shap": 0.76
+        },
+        {
+          "key": "variations_q1",
+          "label": "Variation orders so far",
+          "mean_abs_shap": 0.68
+        },
+        {
+          "key": "duration_setting",
+          "label": "How the duration was set",
+          "mean_abs_shap": 0.651
         },
         {
           "key": "subcontractor_q1",
           "label": "Subcontractor performance",
-          "mean_abs_shap": 0.34
+          "mean_abs_shap": 0.508
         }
       ]
     },
@@ -270,21 +271,21 @@
       "n_encoded_columns": 13,
       "time_overrun": {
         "mae": {
-          "mean": 3.598,
-          "std": 0.083
+          "mean": 3.251,
+          "std": 0.075
         },
         "rmse": {
-          "mean": 5.096,
-          "std": 0.169
+          "mean": 5.03,
+          "std": 0.104
         },
         "r2": {
-          "mean": 0.935,
-          "std": 0.004
+          "mean": 0.937,
+          "std": 0.003
         },
         "baseline_median_mae": 9.75,
         "interval_80pct_residuals": [
-          -4.67,
-          4.44
+          -3.41,
+          4.77
         ]
       },
       "cost_overrun": {
@@ -327,9 +328,9 @@
       },
       "leave_company_out": {
         "time_overrun": {
-          "mae": 5.159,
-          "rmse": 10.313,
-          "r2": 0.734
+          "mae": 3.861,
+          "rmse": 6.286,
+          "r2": 0.901
         },
         "high_risk_auc": 0.896,
         "spi_only_linear": {
@@ -410,44 +411,44 @@
       },
       "top_drivers": [
         {
-          "key": "cert_50",
-          "label": "Value certified at 50% of time",
-          "mean_abs_shap": 12.469
-        },
-        {
           "key": "spi_50",
           "label": "SPI at 50% of time",
-          "mean_abs_shap": 5.756
+          "mean_abs_shap": 7.728
         },
         {
-          "key": "variations_q1",
-          "label": "Variation orders so far",
-          "mean_abs_shap": 4.423
+          "key": "cert_50",
+          "label": "Value certified at 50% of time",
+          "mean_abs_shap": 1.966
         },
         {
           "key": "cert_25",
           "label": "Value certified at 25% of time",
-          "mean_abs_shap": 0.789
-        },
-        {
-          "key": "late_payments_q1",
-          "label": "IPCs paid more than 30 days late",
-          "mean_abs_shap": 0.788
-        },
-        {
-          "key": "design_status",
-          "label": "Design status at award",
-          "mean_abs_shap": 0.763
+          "mean_abs_shap": 1.477
         },
         {
           "key": "spi_25",
           "label": "SPI at 25% of time",
-          "mean_abs_shap": 0.617
+          "mean_abs_shap": 1.192
         },
         {
-          "key": "duration_setting",
-          "label": "How the duration was set",
-          "mean_abs_shap": 0.602
+          "key": "late_payments_q1",
+          "label": "IPCs paid more than 30 days late",
+          "mean_abs_shap": 0.339
+        },
+        {
+          "key": "cpi_25",
+          "label": "CPI at 25% of time",
+          "mean_abs_shap": 0.324
+        },
+        {
+          "key": "subcontractor_q1",
+          "label": "Subcontractor performance",
+          "mean_abs_shap": 0.304
+        },
+        {
+          "key": "planned_months",
+          "label": "Original contract duration",
+          "mean_abs_shap": 0.21
         }
       ]
     }
@@ -466,13 +467,13 @@
     },
     {
       "gate": "G25",
-      "model": "Random Forest, blended training rows (production)",
-      "time_MAE": 4.3,
-      "time_R2": 0.917,
+      "model": "SPI line + random forest on residuals (production time model)",
+      "time_MAE": 5.17,
+      "time_R2": 0.845,
       "risk_AUC": 0.875,
       "risk_F1": 0.709,
-      "loco_time_MAE": 6.07,
-      "loco_time_R2": 0.641,
+      "loco_time_MAE": 6.84,
+      "loco_time_R2": 0.743,
       "loco_risk_AUC": 0.887
     },
     {
@@ -484,6 +485,39 @@
       "risk_F1": NaN,
       "loco_time_MAE": 6.5,
       "loco_time_R2": 0.738,
+      "loco_risk_AUC": NaN
+    },
+    {
+      "gate": "G25",
+      "model": "Random Forest, blended training rows (previous production)",
+      "time_MAE": 4.3,
+      "time_R2": 0.917,
+      "risk_AUC": NaN,
+      "risk_F1": NaN,
+      "loco_time_MAE": 6.07,
+      "loco_time_R2": 0.641,
+      "loco_risk_AUC": NaN
+    },
+    {
+      "gate": "G25",
+      "model": "SPI line + forest on residuals, without scenario rows",
+      "time_MAE": 5.36,
+      "time_R2": 0.815,
+      "risk_AUC": NaN,
+      "risk_F1": NaN,
+      "loco_time_MAE": 6.92,
+      "loco_time_R2": 0.677,
+      "loco_risk_AUC": NaN
+    },
+    {
+      "gate": "G25",
+      "model": "Random Forest, blended training rows, without scenario rows",
+      "time_MAE": 5.0,
+      "time_R2": 0.834,
+      "risk_AUC": NaN,
+      "risk_F1": NaN,
+      "loco_time_MAE": 7.37,
+      "loco_time_R2": 0.284,
       "loco_risk_AUC": NaN
     },
     {
@@ -565,13 +599,13 @@
     },
     {
       "gate": "G50",
-      "model": "Random Forest, blended training rows (production)",
-      "time_MAE": 3.6,
-      "time_R2": 0.935,
+      "model": "SPI line + random forest on residuals (production time model)",
+      "time_MAE": 3.25,
+      "time_R2": 0.937,
       "risk_AUC": 0.916,
       "risk_F1": 0.78,
-      "loco_time_MAE": 5.16,
-      "loco_time_R2": 0.734,
+      "loco_time_MAE": 3.86,
+      "loco_time_R2": 0.901,
       "loco_risk_AUC": 0.896
     },
     {
@@ -583,6 +617,39 @@
       "risk_F1": NaN,
       "loco_time_MAE": 3.76,
       "loco_time_R2": 0.856,
+      "loco_risk_AUC": NaN
+    },
+    {
+      "gate": "G50",
+      "model": "Random Forest, blended training rows (previous production)",
+      "time_MAE": 3.6,
+      "time_R2": 0.935,
+      "risk_AUC": NaN,
+      "risk_F1": NaN,
+      "loco_time_MAE": 5.16,
+      "loco_time_R2": 0.734,
+      "loco_risk_AUC": NaN
+    },
+    {
+      "gate": "G50",
+      "model": "SPI line + forest on residuals, without scenario rows",
+      "time_MAE": 3.02,
+      "time_R2": 0.944,
+      "risk_AUC": NaN,
+      "risk_F1": NaN,
+      "loco_time_MAE": 3.63,
+      "loco_time_R2": 0.866,
+      "loco_risk_AUC": NaN
+    },
+    {
+      "gate": "G50",
+      "model": "Random Forest, blended training rows, without scenario rows",
+      "time_MAE": 3.36,
+      "time_R2": 0.922,
+      "risk_AUC": NaN,
+      "risk_F1": NaN,
+      "loco_time_MAE": 5.7,
+      "loco_time_R2": 0.38,
       "loco_risk_AUC": NaN
     },
     {
@@ -652,5 +719,5 @@
       "loco_risk_AUC": 0.901
     }
   ],
-  "training_seconds": 96.8
+  "training_seconds": 92.6
 }

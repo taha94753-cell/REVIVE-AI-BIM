@@ -179,11 +179,20 @@ Collect completed projects and score them before merging:
    Forest 0.46 to 0.63 and 0.59 to 0.78), while the typical error gets worse in places
    (linear 50% MAE 4.22 to 5.01; no-progress-report forest 5.34 to 7.02 and 5.46 to
    6.35). Remove `data.extra_scenarios_file` from config.yaml and retrain to undo.
-5. **Production model: random forest with blended rows** (`training.model: forest`). Scored on the 81
-   real projects: time-overrun MAE 4.30 at 25% and 3.60 at 50% (R2 0.92 and 0.94); on an
-   unseen contractor MAE 6.07 and 5.16 (R2 0.64 and 0.73). The sign-constrained
-   linear model has higher error but a slightly higher unseen-company R2 (0.68 and 0.79); it stays in the
-   comparison table. SPI alone still transfers better than either at 50% (MAE 3.76, R2 0.86). Monotone
-   constraints on a forest were tried and made it worse, so the forest has no direction constraints.
-   Explanations are TreeSHAP values (exact and additive). Without direction constraints an answer can
-   occasionally push the forecast the unexpected way; read the explanation before acting on it.
+5. **Production time model: SPI line + random forest on its residuals** (`training.time_model: hybrid`,
+   `forest.HybridModel`; cost and high-risk stay random forests, `training.model: forest`). A
+   sign-constrained line on SPI (direction from `schema.CORE_DIRECTION`) carries the forecast and a
+   forest on every core answer corrects what the line misses; trained without blended rows. Why: the
+   previous blended forest could not forecast past the overruns it had seen, and on an unseen
+   contractor it lost to SPI alone. Scored on the 81 real projects (model card, December 2026):
+   - 25%: unseen contractor MAE 6.84, RMSE 10.13, R2 0.74 (previous forest 6.07, 11.98, 0.64; SPI alone
+     6.50, 10.24, 0.74). Random folds MAE 5.17, R2 0.85 (previous forest 4.30, 0.92). At 25% the gain is
+     in the large misses (RMSE) only; the typical error on random folds is worse, and SPI alone is about
+     as good for an unseen contractor.
+   - 50%: unseen contractor MAE 3.86, RMSE 6.29, R2 0.90 (previous forest 5.16, 10.31, 0.73; SPI alone
+     3.76, 7.60, 0.86). Random folds MAE 3.25, R2 0.94 (previous 3.60, 0.94).
+   - Without the scenario rows the hybrid keeps most of its unseen-contractor R2 (0.68 at 25%, 0.87 at
+     50%); the previous forest fell to 0.28 and 0.38. The hybrid depends far less on unverified rows.
+   Explanations stay exact and additive: the line's contribution is added to SPI's TreeSHAP value.
+   The forest part has no direction constraints, so a non-SPI answer can occasionally push the forecast
+   the unexpected way; read the explanation before acting on it.
