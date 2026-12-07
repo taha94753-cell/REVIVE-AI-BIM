@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-11-14T10:10:39+00:00",
+  "trained_at": "2026-12-07T18:39:33+00:00",
   "training_scope": {
     "include_ongoing": false,
     "include_hypothetical": false
@@ -221,6 +221,53 @@
           "high_risk_auc": 0.815
         }
       },
+      "confidence_intervals_95": {
+        "method": "Percentile bootstrap (2000 resamples of the scored real projects) of the out-of-fold predictions; 95% interval.",
+        "time_overrun": {
+          "mae": [
+            3.508,
+            5.11
+          ],
+          "r2": [
+            0.697,
+            0.948
+          ]
+        },
+        "cost_overrun": {
+          "mae": [
+            3.016,
+            4.209
+          ],
+          "r2": [
+            0.293,
+            0.685
+          ]
+        },
+        "high_risk": {
+          "auc": [
+            0.777,
+            0.959
+          ]
+        },
+        "leave_company_out": {
+          "time_overrun": {
+            "mae": [
+              4.195,
+              8.61
+            ],
+            "r2": [
+              0.537,
+              0.742
+            ]
+          },
+          "high_risk": {
+            "auc": [
+              0.798,
+              0.96
+            ]
+          }
+        }
+      },
       "top_drivers": [
         {
           "key": "late_payments_q1",
@@ -262,7 +309,84 @@
           "label": "Subcontractor performance",
           "mean_abs_shap": 0.34
         }
-      ]
+      ],
+      "learning_curve": {
+        "method": "5-fold stratified CV x 3 repeats; each test fold kept whole, the training side cut to a random share of its real projects. Production model.",
+        "points": [
+          {
+            "train_share": 0.3,
+            "real_projects_in_training": 20,
+            "time_mae": {
+              "mean": 5.709,
+              "std": 0.498
+            },
+            "high_risk_auc": {
+              "mean": 0.86,
+              "std": 0.003
+            }
+          },
+          {
+            "train_share": 0.45,
+            "real_projects_in_training": 29,
+            "time_mae": {
+              "mean": 5.191,
+              "std": 0.451
+            },
+            "high_risk_auc": {
+              "mean": 0.868,
+              "std": 0.012
+            }
+          },
+          {
+            "train_share": 0.6,
+            "real_projects_in_training": 39,
+            "time_mae": {
+              "mean": 4.953,
+              "std": 0.599
+            },
+            "high_risk_auc": {
+              "mean": 0.859,
+              "std": 0.016
+            }
+          },
+          {
+            "train_share": 0.75,
+            "real_projects_in_training": 49,
+            "time_mae": {
+              "mean": 4.19,
+              "std": 0.109
+            },
+            "high_risk_auc": {
+              "mean": 0.889,
+              "std": 0.005
+            }
+          },
+          {
+            "train_share": 0.9,
+            "real_projects_in_training": 58,
+            "time_mae": {
+              "mean": 4.24,
+              "std": 0.18
+            },
+            "high_risk_auc": {
+              "mean": 0.875,
+              "std": 0.004
+            }
+          },
+          {
+            "train_share": 1.0,
+            "real_projects_in_training": 65,
+            "time_mae": {
+              "mean": 4.162,
+              "std": 0.125
+            },
+            "high_risk_auc": {
+              "mean": 0.875,
+              "std": 0.006
+            }
+          }
+        ]
+      }
     },
     "G50": {
       "label": "50% of contract time elapsed",
@@ -408,6 +532,53 @@
           "high_risk_auc": 0.807
         }
       },
+      "confidence_intervals_95": {
+        "method": "Percentile bootstrap (2000 resamples of the scored real projects) of the out-of-fold predictions; 95% interval.",
+        "time_overrun": {
+          "mae": [
+            2.838,
+            4.317
+          ],
+          "r2": [
+            0.796,
+            0.959
+          ]
+        },
+        "cost_overrun": {
+          "mae": [
+            2.122,
+            3.013
+          ],
+          "r2": [
+            0.607,
+            0.848
+          ]
+        },
+        "high_risk": {
+          "auc": [
+            0.844,
+            0.974
+          ]
+        },
+        "leave_company_out": {
+          "time_overrun": {
+            "mae": [
+              3.467,
+              7.446
+            ],
+            "r2": [
+              0.677,
+              0.793
+            ]
+          },
+          "high_risk": {
+            "auc": [
+              0.813,
+              0.963
+            ]
+          }
+        }
+      },
       "top_drivers": [
         {
           "key": "cert_50",
@@ -449,7 +620,84 @@
           "label": "How the duration was set",
           "mean_abs_shap": 0.602
         }
-      ]
+      ],
+      "learning_curve": {
+        "method": "5-fold stratified CV x 3 repeats; each test fold kept whole, the training side cut to a random share of its real projects. Production model.",
+        "points": [
+          {
+            "train_share": 0.3,
+            "real_projects_in_training": 20,
+            "time_mae": {
+              "mean": 5.183,
+              "std": 0.279
+            },
+            "high_risk_auc": {
+              "mean": 0.896,
+              "std": 0.002
+            }
+          },
+          {
+            "train_share": 0.45,
+            "real_projects_in_training": 29,
+            "time_mae": {
+              "mean": 4.483,
+              "std": 0.531
+            },
+            "high_risk_auc": {
+              "mean": 0.905,
+              "std": 0.004
+            }
+          },
+          {
+            "train_share": 0.6,
+            "real_projects_in_training": 39,
+            "time_mae": {
+              "mean": 4.307,
+              "std": 0.55
+            },
+            "high_risk_auc": {
+              "mean": 0.909,
+              "std": 0.004
+            }
+          },
+          {
+            "train_share": 0.75,
+            "real_projects_in_training": 49,
+            "time_mae": {
+              "mean": 3.594,
+              "std": 0.083
+            },
+            "high_risk_auc": {
+              "mean": 0.923,
+              "std": 0.002
+            }
+          },
+          {
+            "train_share": 0.9,
+            "real_projects_in_training": 58,
+            "time_mae": {
+              "mean": 3.642,
+              "std": 0.113
+            },
+            "high_risk_auc": {
+              "mean": 0.914,
+              "std": 0.01
+            }
+          },
+          {
+            "train_share": 1.0,
+            "real_projects_in_training": 65,
+            "time_mae": {
+              "mean": 3.698,
+              "std": 0.107
+            },
+            "high_risk_auc": {
+              "mean": 0.916,
+              "std": 0.006
+            }
+          }
+        ]
+      }
     }
   },
   "model_comparison": [
@@ -652,5 +900,5 @@
       "loco_risk_AUC": 0.901
     }
   ],
-  "training_seconds": 96.8
+  "training_seconds": 282.9
 }

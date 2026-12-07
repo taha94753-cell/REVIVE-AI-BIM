@@ -253,6 +253,55 @@ def _summarise(per_rep: list[dict]) -> dict:
             for k in keys}
 
 
+def bootstrap_ci(y, pred, kind: str, n_boot: int = 2000, seed: int = 0, level: float = 0.95) -> dict:
+    """Percentile bootstrap over projects of out-of-fold predictions.
+    Resamples the scored projects with replacement; the predictions are not refitted,
+    so the interval shows how much the score depends on which projects were sampled."""
+    y, pred = np.asarray(y, float), np.asarray(pred, float)
+    rng = np.random.default_rng(seed)
+    lo_q, hi_q = (1 - level) / 2, 1 - (1 - level) / 2
+    stats = {"mae": [], "r2": []} if kind == "reg" else {"auc": []}
+    for _ in range(n_boot):
+        i = rng.integers(0, len(y), len(y))
+        if kind == "reg":
+            stats["mae"].append(mean_absolute_error(y[i], pred[i]))
+            stats["r2"].append(r2_score(y[i], pred[i]))
+        elif len(np.unique(y[i])) == 2:
+            stats["auc"].append(roc_auc_score(y[i], pred[i]))
+    return {k: [round(float(np.quantile(v, lo_q)), 3), round(float(np.quantile(v, hi_q)), 3)]
+            for k, v in stats.items()}
+
+
+def learning_curve(make_reg, make_clf, X, y, yr, seed, extra_t=None, extra_r=None, blend=False,
+                   fractions=(0.3, 0.45, 0.6, 0.75, 0.9, 1.0), folds=5, repeats=3) -> list[dict]:
+    """Score against training-set size. Each test fold stays whole; only the
+    training side is cut down to a random share of its real projects (the
+    augmentation rows, when used, are added unchanged)."""
+    out = []
+    splits = list(RepeatedStratifiedKFold(n_splits=folds, n_repeats=repeats, random_state=seed).split(X, yr))
+    for f in fractions:
+        rng = np.random.default_rng(seed)
+        oof_t, oof_r = np.zeros((repeats, len(y))), np.zeros((repeats, len(y)))
+        n_tr = []
+        for i, (tr, te) in enumerate(splits):
+            k = max(5, int(round(f * len(tr))))
+            sub = np.sort(rng.choice(tr, k, replace=False)) if k < len(tr) else tr
+            n_tr.append(len(sub))
+            Xtr, ytr = _with_extra(X.iloc[sub], y.iloc[sub], extra_t)
+            if blend:
+                Xtr, ytr = blend_rows(Xtr, ytr, seed + i)
+            oof_t[i // folds, te] = make_reg().fit(Xtr, ytr).predict(X.iloc[te])
+            Xr, yrr = _with_extra(X.iloc[sub], yr.iloc[sub], extra_r)
+            oof_r[i // folds, te] = (make_clf().fit(Xr, yrr).predict_proba(X.iloc[te])[:, 1]
+                                     if yrr.nunique() > 1 else float(yrr.mean()))
+        maes = [mean_absolute_error(y, o) for o in oof_t]
+        aucs = [roc_auc_score(yr, o) for o in oof_r]
+        out.append({"train_share": f, "real_projects_in_training": int(round(np.mean(n_tr))),
+                    "time_mae": {"mean": round(float(np.mean(maes)), 3), "std": round(float(np.std(maes)), 3)},
+                    "high_risk_auc": {"mean": round(float(np.mean(aucs)), 3), "std": round(float(np.std(aucs)), 3)}})
+    return out
+
+
 def tune_regressor(X, y, seed) -> dict:
     """Small, transparent grid search on CV MAE (run with --tune; XGBoost only)."""
     if model_kind() != "xgboost":
@@ -380,8 +429,17 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         majority = max(T["risk"].mean(), 1 - T["risk"].mean())
 
         # ---- leave-one-company-out (does it work for an unseen contractor?) --
-        loco_time, _ = _cv_regression(lambda: _reg(reg_params), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=blend)
-        loco_risk, _ = _cv_classification(lambda: _clf(), X, T["risk"], 1, folds, seed, groups=groups, extra=ex_r)
+        loco_time, loco_oof = _cv_regression(lambda: _reg(reg_params), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=blend)
+        loco_risk, loco_prob = _cv_classification(lambda: _clf(), X, T["risk"], 1, folds, seed, groups=groups, extra=ex_r)
+
+        # ---- 95% bootstrap confidence intervals on the out-of-fold scores ----
+        ci = {"method": "Percentile bootstrap (2000 resamples of the scored real projects) "
+                        "of the out-of-fold predictions; 95% interval.",
+              "time_overrun": bootstrap_ci(T["time"], oof_time, "reg", seed=seed),
+              "cost_overrun": bootstrap_ci(yc, oof_cost_part, "reg", seed=seed),
+              "high_risk": bootstrap_ci(T["risk"], oof_prob, "clf", seed=seed),
+              "leave_company_out": {"time_overrun": bootstrap_ci(T["time"], loco_oof, "reg", seed=seed),
+                                    "high_risk": bootstrap_ci(T["risk"], loco_prob, "clf", seed=seed)}}
         spi_cols = [c for c in X.columns if c.startswith("spi_")]
         if not spi_cols:   # feature_set: all without EVM never happens, but stay safe
             spi_cols = list(X.columns[:1])
@@ -449,8 +507,15 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
                 "leave_company_out": {"time_overrun": {k: round(v["mean"], 3) for k, v in fb_loco.items()},
                                       "high_risk_auc": round(fb_loco_risk["auc"]["mean"], 3)},
             },
+            "confidence_intervals_95": ci,
             "top_drivers": glob["ranking"][:8],
         }
+        if compare:
+            card["gates"][gate]["learning_curve"] = {
+                "method": "5-fold stratified CV x 3 repeats; each test fold kept whole, the training side "
+                          "cut to a random share of its real projects. Production model.",
+                "points": learning_curve(lambda: _reg(reg_params), lambda: _clf(), X, T["time"], T["risk"], seed,
+                                         extra_t=ex_t, extra_r=ex_r, blend=blend)}
         oof_rows[f"{gate}_time"] = oof_time.round(2)
         oof_rows[f"{gate}_cost"] = np.round(oof_cost, 2)
         oof_rows[f"{gate}_prob"] = oof_prob.round(4)
@@ -512,6 +577,7 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
     card["training_seconds"] = round(time.time() - started, 1)
     (out_dir / "model_card.json").write_text(json.dumps(card, indent=2))
     _figures(df, oof_rows)
+    _learning_curve_figure(card)
     if verbose:
         for g, v in card["gates"].items():
             t, r = v["time_overrun"], v["high_risk"]
@@ -610,6 +676,34 @@ def _figures(df: pd.DataFrame, oof: pd.DataFrame) -> None:
             plt.close("all")
         except Exception as exc:  # pragma: no cover
             print(f"(skipped beeswarm figure: {exc})")
+
+
+def _learning_curve_figure(card: dict) -> None:
+    """reports/figures/learning_curve.png: time MAE and high-risk AUC against training size."""
+    gates = {g: v["learning_curve"]["points"] for g, v in card["gates"].items() if "learning_curve" in v}
+    if not gates:
+        return
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except Exception:  # pragma: no cover
+        return
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(10, 4))
+    for g, pts in gates.items():
+        n = [p["real_projects_in_training"] for p in pts]
+        for ax, key in ((a1, "time_mae"), (a2, "high_risk_auc")):
+            m = np.array([p[key]["mean"] for p in pts]); sd = np.array([p[key]["std"] for p in pts])
+            ax.plot(n, m, marker="o", label=g)
+            ax.fill_between(n, m - sd, m + sd, alpha=0.2)
+    a1.set(xlabel="Real projects in training fold", ylabel="Time overrun MAE (pts)", title="Time model")
+    a2.set(xlabel="Real projects in training fold", ylabel="High-risk AUC", title="High-risk classifier")
+    for ax in (a1, a2):
+        ax.grid(alpha=0.3); ax.legend()
+    fig.suptitle("Learning curve (cross-validated, real projects scored)")
+    fig.tight_layout()
+    fig.savefig(reports_dir() / "figures" / "learning_curve.png", dpi=160)
+    plt.close(fig)
 
 
 # ---------------------------------------------------------------------------

@@ -167,3 +167,26 @@ def test_production_forecast_parts_add_up():
     out = p.predict(p.inputs_for(p.dataset["project_id"].iloc[0]))
     total = out["explanation"]["base_value"] + sum(c["shap"] for c in out["explanation"]["contributions"])
     assert out["mode"] == "standard" and abs(total - out["time_overrun_pct"]) < 0.5 and out["actions"] is not None
+
+
+def test_model_card_has_confidence_intervals_and_learning_curve():
+    import json
+    from revive.config import models_dir
+    card = json.loads((models_dir() / "model_card.json").read_text())
+    for g in card["gates"].values():
+        ci = g["confidence_intervals_95"]
+        lo, hi = ci["time_overrun"]["mae"]
+        assert lo <= g["time_overrun"]["mae"]["mean"] <= hi
+        lo, hi = ci["high_risk"]["auc"]
+        assert lo <= g["high_risk"]["auc"]["mean"] <= hi
+        pts = g["learning_curve"]["points"]
+        assert pts[-1]["train_share"] == 1.0 and len(pts) >= 4
+
+
+def test_bootstrap_ci_brackets_the_score():
+    import numpy as np
+    from revive.modeling import bootstrap_ci
+    rng = np.random.default_rng(1)
+    y = rng.normal(20, 10, 80)
+    ci = bootstrap_ci(y, y + rng.normal(0, 3, 80), "reg", n_boot=300)
+    assert ci["mae"][0] < ci["mae"][1] and ci["r2"][0] < ci["r2"][1] <= 1
