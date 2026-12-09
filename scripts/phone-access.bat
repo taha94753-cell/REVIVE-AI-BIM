@@ -28,5 +28,5 @@ echo.
 echo Done. Phones on the same Wi-Fi or hotspot can now open the REVIVE link on port %PORT%.
 echo This also applies on public networks so a phone hotspot works; anyone on the same
 echo network could open the app while it runs. Remove the rule after the demo with:
-echo     phone-access.bat remove
+echo     scripts\phone-access.bat remove
 pause

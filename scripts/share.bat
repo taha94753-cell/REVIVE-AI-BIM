@@ -11,7 +11,7 @@ if errorlevel 1 (
     pause
     exit /b 1
   )
-  echo Installed. Close this window and double-click share.bat again.
+  echo Installed. Close this window and double-click scripts\share.bat again.
   pause
   exit /b 0
 )

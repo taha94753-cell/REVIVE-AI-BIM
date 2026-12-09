@@ -2,7 +2,7 @@
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/taha94753-cell/REVIVE-AI-BIM?quickstart=1)
 
-**Try it online, free, no card:** click the button above (GitHub Codespaces). REVIVE installs itself and opens in a new tab after about 5 minutes; see `.devcontainer/README.md`. To share the app from your own laptop instead, run `run.bat`, then `share.bat`.
+**Try it online, free, no card:** click the button above (GitHub Codespaces). REVIVE installs itself and opens in a new tab after about 5 minutes; see `.devcontainer/README.md`. To share the app from your own laptop instead, run `run.bat`, then `scripts\share.bat`.
 
 REVIVE measures how late a construction project is **today** (current delay, from the baseline schedule and site data), forecasts how late it will finish when it is 25% or 50% of the way through its contract time, explains each forecast as exact per-answer contributions with an owner and an action for each driver, and uses a linear programme to find the cheapest recovery.
 
@@ -10,7 +10,7 @@ REVIVE measures how late a construction project is **today** (current delay, fro
 - **Company workspaces.** Each company signs up, adds its people (admin or member roles) and runs as many projects as it has. Every project has its own baseline schedule, optional IFC model, assessments, live site link and history, isolated from every other company.
 - **Current delay analysis** (`revive/delay.py`, the *Current delay* sheet): Earned Schedule on the baseline, a retained-logic CPM update from the status date, three finish estimates side by side (to plan, current pace, ML forecast), activities behind programme, optional activity-level progress, and the slip in each window between site updates apportioned to client, weather and contractor events. It uses no machine learning, so it is an independent check on the forecast.
 - **Security hardening.** Authentication, company isolation, revocable phone links, CSRF protection, upload limits, security headers and rate limits. See `docs/SECURITY.md` (14 findings, each with a regression test).
-- **New interface.** A separate animated landing page at `/` (Three.js night-site scene, GSAP scroll choreography, tabbed walkthrough, sign-up and sign-in) and a tabbed workspace at `/app` with a project switcher, project cards and a three-step *New project* dialog.
+- **New interface.** A separate animated landing page at `/` (Three.js night-site scene, Motion scroll choreography, tabbed walkthrough, sign-up and sign-in) and a tabbed workspace at `/app` with a project switcher, project cards and a three-step *New project* dialog.
 
 It runs on two things only: the **baseline schedule** (Primavera P6 `.xer` or CSV) and **site reports** (the assessment form and phone updates, with live weather). A **BIM model is optional**. When one is connected, the same forecast and recovery are drawn on the IFC model and written back into it; when it is not, everything else works unchanged.
 
@@ -39,7 +39,7 @@ If Windows says **"The publisher could not be verified"** or **"Windows protecte
 ./run.sh        # runs ./setup.sh first if needed
 ```
 
-**Phone on the live link (Windows, once):** double-click `phone-access.bat` and accept the administrator prompt. It allows port 8000 through the firewall. Remove it after the demo with `phone-access.bat remove`.
+**Phone on the live link (Windows, once):** double-click `scripts\phone-access.bat` and accept the administrator prompt. It allows port 8000 through the firewall. Remove it after the demo with `scripts\phone-access.bat remove`.
 
 **By hand:**
 ```bash
@@ -73,7 +73,7 @@ Run the doctor first. It checks Python, every package, the CBC solver, the model
 | "No usable Python was found" | No Python 3.11-3.14, or it is hidden behind the Microsoft Store shortcut | Press **Y** to install Python 3.12, or install it from python.org with "Add python.exe to PATH" ticked. In a command window, `py --list` shows what is installed |
 | "Port 8000 is used by another program" | Something else holds the port | Nothing to do: REVIVE moves to the next free port and prints the address |
 | Page shows "Open REVIVE through its server" | `index.html` was opened from the disk | Use `run.bat`, or open http://localhost:8000 |
-| Phone cannot open the link | Different network, firewall, or the wrong network adapter | Same Wi-Fi or hotspot as the laptop; run `phone-access.bat` once; pick another address under the QR code |
+| Phone cannot open the link | Different network, firewall, or the wrong network adapter | Same Wi-Fi or hotspot as the laptop; run `scripts\phone-access.bat` once; pick another address under the QR code |
 | "Dashboard error" message | A real bug, not a connection problem | Reload; if it repeats, run the doctor and send the message |
 
 ## What is in the app
@@ -198,49 +198,51 @@ E-mail alerts: set `alerts.enabled: true` and the environment variables `SMTP_HO
 ## Repository layout
 
 ```
+run.bat, run.sh           start REVIVE (sets itself up on first use)
+setup.bat, setup.sh       create the Python environment
 config/config.yaml        every threshold, factor and model setting
 revive/                   Python package
   schema.py               single source of truth for fields, encodings, checkpoints
   data.py                 workbook -> anonymised dataset + targets
   features.py             answers -> model matrix (same code for training and the web form)
-  modeling.py             repeated CV, leave-one-company-out, baselines, final fit, SHAP, sensitivity
-  linear.py               sign-constrained ridge / logistic models with exact contributions, saved as JSON
+  modeling.py             repeated CV, leave-one-company-out, bootstrap intervals, learning curve, final fit
+  forest.py, linear.py    production random forest and sign-constrained linear baseline, saved as JSON
+  evaluate.py             external test on newly collected projects
   actions.py              forecast drivers -> reasons with an owner and one action
   inference.py            prediction, 80% range, contributions and actions per project, health score
+  presets.py              example projects for the form
   scheduling.py           CPM, Earned Schedule status, ML-driven forecast
+  schedule_import.py      Primavera P6 .xer, MS Project XML and CSV schedule import
+  schedule_analysis.py    S-curves, earned value, resource load, cash flow, quality checks
+  boq.py                  bill of quantities: activity budgets, crash costs, measured progress
+  registers.py            variations register and delay events
+  delay.py                current delay analysis and time impact (indicative, not forensic)
+  evidence.py             extension-of-time evidence pack and early-warning record
   optimizer.py            LP recovery (PuLP/CBC) and time-cost curve
-  bim.py                  IfcOpenShell geometry, quantities, WBS links, IFC write-back
+  simulation.py           Monte Carlo finish-date risk and criticality
+  bim.py, sample_ifc.py   IfcOpenShell geometry, quantities, WBS links, IFC write-back; demo model
   recovery.py             ties forecast, schedule, LP and BIM together
   sustainability.py       days/cost/carbon avoided, rework carbon at risk
   insights.py             delay-cause RII, dataset composition
-  live.py                 live monitored projects, phone updates, SSE push channel
-  weather.py              live site weather (Open-Meteo) and lost-day rules
-  schedule_import.py      Primavera P6 .xer and CSV baseline schedule import
-  simulation.py           Monte Carlo finish-date risk
-  store.py, alerts.py     saved assessments (SQLite), e-mail alerts to the owning company
-  auth.py                 companies, users, scrypt passwords, sessions, e-mail codes
-  mailer.py               sign-up and password-reset e-mail (SMTP, or the server window)
-  projects.py             company projects, per-project files and activity progress
-  delay.py                current delay analysis (earned schedule, CPM update, windows)
-  security.py             CSP and headers, CSRF guard, body limits, rate limiter
-  db.py                   shared SQLite connection (WAL) and migrations
+  live.py, weather.py     live monitored projects and SSE channel; Open-Meteo site weather
+  auth.py, mailer.py      companies, users, sessions, e-mail codes
+  projects.py, store.py   company projects and saved assessments (SQLite)
+  alerts.py               e-mail alerts to the owning company
+  security.py, db.py      CSP, CSRF guard, rate limits; shared SQLite connection and migrations
   server.py, cli.py       FastAPI app and command line
+  config.py, pipeline.py  configuration loading; first-run setup
   launcher.py             safe start-up (port checks, open when ready) and the doctor
-web/                      landing.html (/), app.html (/app), site.html (phone); Three.js, GSAP and fonts vendored
-  assets/js/landing.js    landing page: Three.js night-site scene, GSAP motion, sign-up and sign-in
-  assets/js/app.js        dashboard controller
-  assets/js/conn.js       server connection: error types, heartbeat, automatic reconnect
-  assets/js/live.js       live channel: event stream + catch-up polling, de-duplicated by update id
-  assets/js/fx.js         motion: tweens, count-ups, scroll reveal, tooltips, toasts, scroll-spy
-  assets/js/charts.js     SVG charts with entry animations and hover details
-  assets/js/twin.js       Three.js viewer: blended colour changes, hover, camera fly-in
-  assets/js/site.js       phone page: presence, offline queue, confirmation
+web/                      landing.html (/), app.html (/app), site.html (phone), evidence.html, legal pages
+  assets/js/              app.js (dashboard), conn.js, live.js, fx.js, charts.js, twin.js, site.js, landing.js
+  assets/css, fonts, img  styles, vendored fonts (Manrope and others), share image
+  vendor/                 Three.js and Motion, vendored (no CDN)
 bim/                      demo IFC model and linked schedule
-data/processed/           anonymised dataset used by the app
+data/processed/           anonymised dataset used by the app (data/raw/ stays private)
 models/                   trained models, model card, out-of-fold predictions
-reports/                  figures for the written report, comparison and sensitivity tables
-tests/                    pytest suite (73 tests, including test_security.py and test_delay.py)
-docs/                     architecture, security review, data notes, defence guide, deployment, roadmap
+reports/                  figures (incl. learning curve), comparison and sensitivity tables
+tests/                    pytest suite (136 tests)
+scripts/                  share.bat/.sh (public link), phone-access.bat (firewall), Hugging Face deploy
+docs/                     architecture, data notes, defence guide, deployment, security, Claude Code guide
 ```
 
 ## Using Claude Code

@@ -185,7 +185,7 @@ def doctor(port: int = 8000) -> int:
     except Exception as exc:
         add("WARN", "phone link address", str(exc))
     if platform.system() == "Windows":
-        add("INFO", "Windows firewall", "if the phone cannot open the link, run phone-access.bat once (as administrator)")
+        add("INFO", "Windows firewall", "if the phone cannot open the link, run scripts\\phone-access.bat once (as administrator)")
 
     try:
         urllib.request.urlopen("https://api.open-meteo.com/v1/forecast?latitude=33.7&longitude=73.0&daily=rain_sum",  # nosec B310

@@ -25,7 +25,7 @@ Free personal accounts get 60 hours a month on a 2-core machine. Stop the codesp
 (github.com/codespaces). Saved workspaces stay in the codespace until it is deleted.
 
 ## From your own laptop (free, no account)
-Run `run.bat`, then `share.bat` (macOS / Linux: `./run.sh`, then `./share.sh`). It prints a temporary
+Run `run.bat`, then `scripts\share.bat` (macOS / Linux: `./run.sh`, then `./scripts/share.sh`). It prints a temporary
 `https://….trycloudflare.com` link to the app on your laptop (a Cloudflare quick tunnel). The link changes
 every time and works only while both windows stay open.
 
