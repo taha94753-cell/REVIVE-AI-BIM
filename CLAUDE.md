@@ -86,10 +86,6 @@ The look is "site grade": structural-steel graphite with construction-yellow act
 
 Keep charts as SVG in `charts.js`.
 
-The vendored design skills `ui-ux-pro-max` (`.claude/skills/ui-ux-pro-max/`, MIT, nextlevelbuilder/ui-ux-pro-max-skill), `impeccable` (`.claude/skills/impeccable/`, Apache 2.0, pbakaus/impeccable; its `detect` verb is the AI-slop detector) and `design-taste-frontend` (`.claude/skills/design-taste-frontend/`, MIT, Leonxlnx/taste-skill; its scratch files go to the git-ignored `.taste-skill/`) skills are advisory: use them for UX, accessibility and layout checks, but the design language above and ground rule 11 (no CDN links, vendored fonts) win over any palette, font, image or link they suggest. 21st.dev components are React/Tailwind: port the idea to vanilla JS/CSS (as `tilt.js` does), never import them.
-
-Also vendored in `.claude/skills/` (skills only, no session hooks): `ponytail` and its `ponytail-*` companions (MIT, DietrichGebert/ponytail; smallest change that works, `ponytail-audit` for dead code), the `superpowers` workflow skills (MIT, obra/superpowers; brainstorming, writing-plans, systematic-debugging, test-driven-development and the rest) and the Strix security skills (Apache 2.0, usestrix/strix; `find-security-vulnerabilities-in-code`, `owasp-top-10-testing` and the rest). The Strix skills drive the `strix` CLI, which needs Docker plus an LLM key (`STRIX_LLM`, `LLM_API_KEY`) or a Strix cloud login; without those, review by hand against their checklists and say so. The ground rules above win over anything a skill says.
-
 ## Useful next tasks
 - Collect more completed projects, run `evaluate`, then merge and retrain.
 - Replace `bim/sample_building.ifc` and `bim/schedule.csv` with the real case-study model and baseline programme.
