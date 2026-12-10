@@ -49,7 +49,7 @@ from sklearn.svm import SVC, SVR
 from .config import load_config, models_dir, reports_dir
 from .data import load_clean
 from .features import column_to_field, encode, feature_set
-from .forest import FORMAT as FOREST_FORMAT, ForestModel
+from .forest import FORMAT as FOREST_FORMAT, HYBRID_FORMAT, ForestModel, HybridModel
 from .linear import LinearModel
 from .schema import CORE_DIRECTION, FIELD_BY_KEY, LEAKAGE_EXCLUDED
 
@@ -84,13 +84,11 @@ def fallback_columns(columns) -> list[str]:
 
 
 def _fb_reg():
-    p = dict(load_config()["training"]["fallback_forest"])
-    return xgb.XGBRFRegressor(random_state=load_config()["training"]["random_state"], n_jobs=1, **p)
+    return ForestModel("reg")
 
 
 def _fb_clf():
-    p = dict(load_config()["training"]["fallback_forest"])
-    return xgb.XGBRFClassifier(random_state=load_config()["training"]["random_state"], n_jobs=1, **p)
+    return ForestModel("clf")
 
 
 def _with_extra(X, y, extra):
@@ -166,6 +164,14 @@ def _reg(params=None):
     return _xgb_reg(params)
 
 
+def _time_reg(params=None):
+    """training.time_model: hybrid = a sign-constrained SPI line plus a forest on what it misses
+    (forest.HybridModel); same = the family named by training.model."""
+    if load_config()["training"].get("time_model", "same") == "hybrid":
+        return HybridModel(signs=dict(CORE_DIRECTION))
+    return _reg(params)
+
+
 def _clf(params=None):
     if model_kind() == "forest":
         return ForestModel("clf")
@@ -181,7 +187,7 @@ def company_groups(df: pd.DataFrame) -> np.ndarray:
 
 def contributions(model, X: pd.DataFrame) -> tuple[float, np.ndarray]:
     """(base value, per-column contributions) for either model family; base + row sum = prediction."""
-    if isinstance(model, (LinearModel, ForestModel)):
+    if isinstance(model, (LinearModel, ForestModel, HybridModel)):
         return model.contributions(X)
     explainer = shap.TreeExplainer(model)
     return float(np.ravel(explainer.expected_value)[0]), np.asarray(explainer.shap_values(X))
@@ -336,6 +342,8 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         "dataset": _dataset_summary(df),
         "high_risk_threshold_pct": tcfg["high_risk_threshold_pct"],
         "model": model_kind(),
+        "time_model": "SPI line (sign-constrained) + random forest on its residuals, blended rows"
+                      if tcfg.get("time_model", "same") == "hybrid" else model_kind(),
         "feature_set": feature_set(),
         "sign_constraints": _signs() if model_kind() == "linear" else {},
         "validation": f"Repeated {folds}-fold cross-validation x {reps} repeats (out-of-fold predictions), "
@@ -376,7 +384,7 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
 
         # ---- time overrun -----------------------------------------------
         blend = model_kind() == "forest"      # blended rows help the trees and hurt the linear model
-        m_time, oof_time = _cv_regression(lambda: _reg(reg_params), X, T["time"], reps, folds, seed, extra=ex_t, blend=blend)
+        m_time, oof_time = _cv_regression(lambda: _time_reg(reg_params), X, T["time"], reps, folds, seed, extra=ex_t, blend=blend)
         resid = T["time"].to_numpy() - oof_time
         q_lo, q_hi = np.quantile(resid, [0.10, 0.90])
         base_mae = mean_absolute_error(T["time"], np.full(len(T["time"]), T["time"].median()))
@@ -396,7 +404,8 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         majority = max(T_risk.mean(), 1 - T_risk.mean())
 
         # ---- leave-one-company-out (does it work for an unseen contractor?) --
-        loco_time, _ = _cv_regression(lambda: _reg(reg_params), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=blend)
+        loco_time, _ = _cv_regression(lambda: _time_reg(reg_params), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=blend)
+        loco_cost, _ = _cv_regression(lambda: _reg(), Xc, yc, 1, folds, seed, groups=groups[cmask], extra=ex_c)
         loco_risk, loco_prob = _cv_classification(lambda: _clf(), Xr, T_risk, 1, folds, seed, groups=groups_all, extra=ex_r)
         risk_split = None
         if risk_only.any():
@@ -424,8 +433,8 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         spi_loco, _ = _cv_regression(lambda: LinearModel("reg", signs=_signs()), X[spi_cols], T["time"], 1, folds, seed, groups=groups, extra=ex_t)
 
         # ---- no-progress-report model (used when SPI is left blank) ------
-        # A random forest on everything except SPI and CPI. A linear model on these
-        # inputs is no better than the median for an unseen contractor; the forest is.
+        # The production random forest on everything except SPI and CPI. A linear model on
+        # these inputs is no better than the median for an unseen contractor; the forest is.
         fb_cols = fallback_columns(X.columns)
         Xf, Xfc = X[fb_cols], Xc[fb_cols]
         fb_time, fb_oof = _cv_regression(_fb_reg, Xf, T["time"], reps, folds, seed, extra=ex_t, blend=True)
@@ -443,7 +452,7 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         Xft, yft = _with_extra(X, T["time"], ex_t)
         if blend:
             Xft, yft = blend_rows(Xft, yft, seed)
-        final_time = _reg(reg_params).fit(Xft, yft)
+        final_time = _time_reg(reg_params).fit(Xft, yft)
         final_cost = _reg().fit(*_with_extra(Xc, yc, ex_c))
         final_risk = _clf().fit(*_with_extra(Xr, T_risk, ex_r))
         final_time.save_model(gdir / "time.json")
@@ -472,6 +481,7 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
                           **({"by_subset": risk_split} if risk_split else {})},
             "leave_company_out": {
                 "time_overrun": {k: round(v["mean"], 3) for k, v in loco_time.items()},
+                "cost_overrun": {k: round(v["mean"], 3) for k, v in loco_cost.items()},
                 "high_risk_auc": round(loco_risk["auc"]["mean"], 3),
                 "spi_only_linear": {k: round(v["mean"], 3) for k, v in spi_loco.items()},
             },
@@ -496,9 +506,16 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         if compare:
             prod = {"linear": "Linear, core questions (production)",
                     "forest": "Random Forest, blended training rows (production)"}.get(model_kind(), "XGBoost (production)")
+            hybrid = tcfg.get("time_model", "same") == "hybrid"
+            if hybrid:
+                prod = "SPI line + random forest on residuals, blended rows (production time model)"
             comparison.append(_comparison_row(gate, "Median baseline", {"mae": {"mean": base_mae, "std": 0}}, None))
             comparison.append(_comparison_row(gate, prod, m_time, m_risk, loco_time, loco_risk))
             comparison.append(_comparison_row(gate, "Linear, SPI only", spi_rand, None, spi_loco))
+            if hybrid and model_kind() == "forest":     # the previous production time model, same folds
+                r, _ = _cv_regression(lambda: ForestModel("reg"), X, T["time"], reps, folds, seed, extra=ex_t, blend=True)
+                rl, _ = _cv_regression(lambda: ForestModel("reg"), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=True)
+                comparison.append(_comparison_row(gate, "Random Forest, blended training rows (previous production)", r, None, rl))
             comparison.append(_comparison_row(gate, "Random forest, no SPI or CPI (fallback)",
                                               fb_time, fb_risk, fb_loco, fb_loco_risk))
             # the previous design: XGBoost on every survey answer
@@ -604,6 +621,8 @@ def load_model(path, kind: str):
         d = {}
     if isinstance(d, dict) and d.get("format") == "revive-linear-1":
         return LinearModel.from_dict(d)
+    if isinstance(d, dict) and d.get("format") == HYBRID_FORMAT:
+        return HybridModel.from_dict(d)
     if isinstance(d, dict) and d.get("format") == FOREST_FORMAT:
         return ForestModel.from_dict(d)
     m = xgb.XGBRegressor() if kind == "reg" else xgb.XGBClassifier()

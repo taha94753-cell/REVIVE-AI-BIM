@@ -234,3 +234,23 @@ the card's headline AUC/F1 are now over 145 projects, so they are lower than bef
 contractors made the risk classifier rank risk better for contractors it has not
 seen, at a small cost at 25% on the original companies; the overrun forecasts are
 unchanged because the new projects have no measured progress data.
+
+### Model update (December 2026, same folds, 81 projects with measured progress)
+
+- **Time model: SPI line plus forest** (`training.time_model: hybrid`, `forest.HybridModel`,
+  from the earlier hybrid branch, now trained with the blended rows). A sign-constrained line
+  on SPI carries the forecast beyond the overruns seen in training, which trees cannot do,
+  and the forest learns what the line misses. Unseen company: 25% R² 0.641 to 0.803 (MAE
+  6.07 to 6.22), 50% R² 0.734 to 0.883 (MAE 5.16 to 4.18). Random folds: 25% MAE 4.30 to
+  4.50 (R² 0.917 to 0.921), 50% MAE 3.60 to 3.12 (R² 0.935 to 0.953). At 50% the SPI-only
+  line still has a lower unseen-company MAE (3.76), with a lower R² (0.856).
+- **No-progress-report model: the production forest** replaces the XGBoost random forest
+  (`fallback_forest` is gone). Better on every figure: unseen company R² 0.424 to 0.594 (25%)
+  and 0.558 to 0.662 (50%); random folds R² 0.761 to 0.879 and 0.802 to 0.883. Its cost
+  forecast stays no better than the average (R² 0.05 / -0.08).
+- **Cost model unchanged.** A CPI line plus forest helped on random folds but not for an
+  unseen company at 25%. The card now also reports the cost model's unseen-company score
+  (R² 0.06 at 25%, 0.57 at 50%): the 25% cost forecast does not transfer to a new contractor.
+- Five time-model variants were compared on the same folds before choosing this one, so the
+  chosen figures carry a little selection optimism; external testing on new contractors with
+  measured SPI is the check that settles it.

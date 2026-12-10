@@ -1,8 +1,9 @@
 """
 Random forest production model (training.model: forest in config.yaml).
 
-Why a forest: on this dataset it has the lowest error of the models compared, on random folds and
-on an unseen contractor. It is trained with scikit-learn and stored as plain JSON (every tree as
+Why a forest: on this dataset it has the lowest random-fold error of the models compared. The
+time model is HybridModel below (an SPI line plus a forest on its residuals), which predicts an
+unseen contractor better. It is trained with scikit-learn and stored as plain JSON (every tree as
 arrays), so loading a model never unpickles anything.
 
 Explanations
@@ -134,4 +135,64 @@ class ForestModel:
         m.trees = [{"left": np.asarray(t["left"], int), "right": np.asarray(t["right"], int),
                     "feature": np.asarray(t["feature"], int), "threshold": np.asarray(t["threshold"], float),
                     "value": np.asarray(t["value"], float), "weight": np.asarray(t["weight"], float)} for t in d["trees"]]
+        return m
+
+
+HYBRID_FORMAT = "revive-hybrid-1"
+
+
+class HybridModel:
+    """Time model (training.time_model: hybrid): a sign-constrained line on the progress
+    columns (SPI, schema.CORE_DIRECTION) plus a random forest on what the line misses.
+
+    Why: trees cannot forecast beyond the overruns they were trained on, a line can. On the
+    81 real projects this lowers the error for an unseen contractor at both checkpoints
+    (models/model_card.json, leave_company_out) and leans far less on the scenario rows.
+
+    Explanations stay exact: prediction = (line intercept + forest base)
+    + line contribution of each base column + forest SHAP contribution of every column."""
+
+    def __init__(self, base_prefixes: tuple = ("spi_",), signs: dict | None = None, alpha: float = 3.0):
+        self.base_prefixes, self.signs, self.alpha = tuple(base_prefixes), dict(signs or {}), float(alpha)
+        self.columns: list[str] = []
+        self.base_cols: list[str] = []
+        self.line = None
+        self.forest = None
+
+    def fit(self, X: pd.DataFrame, y) -> "HybridModel":
+        from .linear import LinearModel
+        self.columns = list(X.columns)
+        self.base_cols = [c for c in self.columns if c.startswith(self.base_prefixes)] or self.columns[:1]
+        X = X.reset_index(drop=True)
+        y = np.asarray(y, float)
+        self.line = LinearModel("reg", alpha=self.alpha, signs=self.signs).fit(X[self.base_cols], y)
+        self.forest = ForestModel("reg").fit(X, y - self.line.predict(X[self.base_cols]))
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        return self.line.predict(X[self.base_cols]) + self.forest.predict(X)
+
+    def contributions(self, X: pd.DataFrame) -> tuple[float, np.ndarray]:
+        lb, lc = self.line.contributions(X[self.base_cols])
+        fb, fc = self.forest.contributions(X)
+        idx = [self.columns.index(c) for c in self.base_cols]
+        fc = np.array(fc, float)
+        fc[:, idx] += lc
+        return float(lb + fb), fc
+
+    def to_dict(self) -> dict:
+        return {"format": HYBRID_FORMAT, "kind": "reg", "columns": self.columns, "base_cols": self.base_cols,
+                "base_prefixes": list(self.base_prefixes), "line": self.line.to_dict(), "forest": self.forest.to_dict()}
+
+    def save_model(self, path) -> None:
+        Path(path).write_text(json.dumps(self.to_dict(), separators=(",", ":")))
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "HybridModel":
+        from .linear import LinearModel
+        m = cls(tuple(d.get("base_prefixes", ["spi_"])))
+        m.columns, m.base_cols = list(d["columns"]), list(d["base_cols"])
+        m.line = LinearModel.from_dict(d["line"])
+        m.signs, m.alpha = dict(m.line.signs), m.line.alpha
+        m.forest = ForestModel.from_dict(d["forest"])
         return m
