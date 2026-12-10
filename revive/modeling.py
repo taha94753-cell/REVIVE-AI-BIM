@@ -259,6 +259,30 @@ def _summarise(per_rep: list[dict]) -> dict:
             for k in keys}
 
 
+def bootstrap_ci(y, pred, kind: str, n_boot: int = 2000, seed: int = 0, level: float = 0.95) -> dict:
+    """Percentile bootstrap over projects of out-of-fold predictions (no refitting): how much a
+    score depends on which projects happened to be in the sample."""
+    y, pred = np.asarray(y, float), np.asarray(pred, float)
+    rng = np.random.default_rng(seed)
+    stats = {"mae": [], "r2": []} if kind == "reg" else {"auc": []}
+    for _ in range(n_boot):
+        i = rng.integers(0, len(y), len(y))
+        if kind == "reg":
+            stats["mae"].append(mean_absolute_error(y[i], pred[i]))
+            stats["r2"].append(r2_score(y[i], pred[i]))
+        elif len(np.unique(y[i])) == 2:
+            stats["auc"].append(roc_auc_score(y[i], pred[i]))
+    q = [(1 - level) / 2, (1 + level) / 2]
+    return {k: [round(float(v), 3) for v in np.quantile(vals, q)] for k, vals in stats.items()}
+
+
+def evm_rule(X: pd.DataFrame, clip: float) -> np.ndarray:
+    """Standard earned-value time forecast, no fitting: duration / SPI, i.e. overrun =
+    (1 / SPI - 1) x 100, from the latest SPI in the row (capped like the target)."""
+    spi = X[[c for c in X.columns if c.startswith("spi_")][-1]].to_numpy(float)
+    return np.clip((1.0 / spi - 1.0) * 100.0, -100.0, clip)
+
+
 def tune_regressor(X, y, seed) -> dict:
     """Small, transparent grid search on CV MAE (run with --tune; XGBoost only)."""
     if model_kind() != "xgboost":
@@ -404,15 +428,15 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         majority = max(T_risk.mean(), 1 - T_risk.mean())
 
         # ---- leave-one-company-out (does it work for an unseen contractor?) --
-        loco_time, _ = _cv_regression(lambda: _time_reg(reg_params), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=blend)
-        loco_cost, _ = _cv_regression(lambda: _reg(), Xc, yc, 1, folds, seed, groups=groups[cmask], extra=ex_c)
+        loco_time, loco_oof = _cv_regression(lambda: _time_reg(reg_params), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=blend)
+        loco_cost, loco_oof_cost = _cv_regression(lambda: _reg(), Xc, yc, 1, folds, seed, groups=groups[cmask], extra=ex_c)
         loco_risk, loco_prob = _cv_classification(lambda: _clf(), Xr, T_risk, 1, folds, seed, groups=groups_all, extra=ex_r)
         risk_split = None
+        rv = T_risk.to_numpy()
         if risk_only.any():
             # the same classifier without the risk-only projects, scored on the same projects
             _, base_prob = _cv_classification(lambda: _clf(), X, T["risk"], reps, folds, seed, extra=ex_r)
             _, base_loco = _cv_classification(lambda: _clf(), X, T["risk"], 1, folds, seed, groups=groups, extra=ex_r)
-            rv = T_risk.to_numpy()
 
             def _auc(y, p):
                 return round(float(roc_auc_score(y, p)), 3) if len(set(y)) > 1 else None
@@ -429,8 +453,38 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         spi_cols = [c for c in X.columns if c.startswith("spi_")]
         if not spi_cols:   # feature_set: all without EVM never happens, but stay safe
             spi_cols = list(X.columns[:1])
-        spi_rand, _ = _cv_regression(lambda: LinearModel("reg", signs=_signs()), X[spi_cols], T["time"], reps, folds, seed, extra=ex_t)
-        spi_loco, _ = _cv_regression(lambda: LinearModel("reg", signs=_signs()), X[spi_cols], T["time"], 1, folds, seed, groups=groups, extra=ex_t)
+        spi_rand, spi_oof = _cv_regression(lambda: LinearModel("reg", signs=_signs()), X[spi_cols], T["time"], reps, folds, seed, extra=ex_t)
+        spi_loco, spi_loco_oof = _cv_regression(lambda: LinearModel("reg", signs=_signs()), X[spi_cols], T["time"], 1, folds, seed, groups=groups, extra=ex_t)
+        evm = evm_rule(X, tcfg["time_overrun_clip_pct"])
+        ok = ~np.isnan(evm)
+        yt = T["time"].to_numpy()
+
+        # ---- 95% bootstrap intervals (projects resampled, out-of-fold predictions kept) ----
+        ci = {"method": "Percentile bootstrap, 2000 resamples of the scored projects, out-of-fold predictions; "
+                        "95% interval. High-risk on the projects with measured progress.",
+              "time_overrun": bootstrap_ci(yt, oof_time, "reg", seed=seed),
+              "cost_overrun": bootstrap_ci(yc, oof_cost_part, "reg", seed=seed),
+              "high_risk": bootstrap_ci(rv[keep], oof_prob[keep], "clf", seed=seed),
+              "spi_only_linear": bootstrap_ci(yt, spi_oof, "reg", seed=seed),
+              "leave_company_out": {"time_overrun": bootstrap_ci(yt, loco_oof, "reg", seed=seed),
+                                    "cost_overrun": bootstrap_ci(yc, loco_oof_cost, "reg", seed=seed),
+                                    "high_risk": bootstrap_ci(rv[keep], loco_prob[keep], "clf", seed=seed),
+                                    "spi_only_linear": bootstrap_ci(yt, spi_loco_oof, "reg", seed=seed)}}
+        # how often the 80% forecast range (random-fold residuals) holds the actual overrun
+        coverage = {"random_folds": round(float(np.mean((resid >= q_lo) & (resid <= q_hi))), 3),
+                    "unseen_company": round(float(np.mean((yt - loco_oof >= q_lo) & (yt - loco_oof <= q_hi))), 3)}
+
+        # ---- ablation: the same models without the augmented records -----
+        ab_t, _ = _cv_regression(lambda: _time_reg(reg_params), X, T["time"], reps, folds, seed, blend=blend)
+        ab_tl, _ = _cv_regression(lambda: _time_reg(reg_params), X, T["time"], 1, folds, seed, groups=groups, blend=blend)
+        ab_r, _ = _cv_classification(lambda: _clf(), Xr, T_risk, reps, folds, seed)
+        ab_rl, _ = _cv_classification(lambda: _clf(), Xr, T_risk, 1, folds, seed, groups=groups_all)
+        ablation = {"note": "Production models retrained with no augmented records on the training side; "
+                            "same folds, same scored projects.",
+                    "time_overrun": _round(ab_t),
+                    "leave_company_out": {"time_overrun": {k: round(v["mean"], 3) for k, v in ab_tl.items()},
+                                          "high_risk_auc": round(ab_rl["auc"]["mean"], 3)},
+                    "high_risk": {"auc": _round(ab_r)["auc"]}}
 
         # ---- no-progress-report model (used when SPI is left blank) ------
         # The production random forest on everything except SPI and CPI. A linear model on
@@ -486,6 +540,13 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
                 "spi_only_linear": {k: round(v["mean"], 3) for k, v in spi_loco.items()},
             },
             "spi_only_linear": {k: round(v["mean"], 3) for k, v in spi_rand.items()},
+            "evm_rule": {"model": "duration / SPI (standard earned-value forecast, no fitting; same with or "
+                                  "without a company held out)", "n": int(ok.sum()),
+                         "mae": round(float(mean_absolute_error(yt[ok], evm[ok])), 3),
+                         "r2": round(float(r2_score(yt[ok], evm[ok])), 3), "ci_95": bootstrap_ci(yt[ok], evm[ok], "reg", seed=seed)},
+            "confidence_intervals_95": ci,
+            "interval_80pct_coverage": coverage,
+            "without_augmented_records": ablation,
             "no_progress_report": {
                 "model": "random forest without SPI or CPI",
                 "time_overrun": {**_round(fb_time),
@@ -695,9 +756,12 @@ def sensitivity(verbose: bool = True) -> pd.DataFrame:
             X = encode(df, gate)
             if not sc["evm"]:
                 X = X[[c for c in X.columns if not c.startswith(("spi_", "cpi_"))]]
-            r, _ = _cv_regression(lambda: _reg(), X, T["time"], 2, tcfg["cv_folds"], tcfg["random_state"])
-            rl, _ = _cv_regression(lambda: _reg(), X, T["time"], 1, tcfg["cv_folds"], tcfg["random_state"],
-                                   groups=company_groups(df))
+            # the production time model (or the no-progress-report forest without SPI), no augmented records
+            mk = _time_reg if sc["evm"] else _fb_reg
+            bl = model_kind() == "forest"
+            r, _ = _cv_regression(mk, X, T["time"], 2, tcfg["cv_folds"], tcfg["random_state"], blend=bl)
+            rl, _ = _cv_regression(mk, X, T["time"], 1, tcfg["cv_folds"], tcfg["random_state"],
+                                   groups=company_groups(df), blend=bl)
             auc = None
             if 5 <= T["risk"].sum() <= len(T["risk"]) - 5:
                 c, _ = _cv_classification(lambda: _clf(), X, T["risk"], 2, tcfg["cv_folds"], tcfg["random_state"])

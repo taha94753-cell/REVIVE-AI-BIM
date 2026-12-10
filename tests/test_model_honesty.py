@@ -207,3 +207,14 @@ def test_company_returns_train_only_the_high_risk_classifier():
     oof = pd.read_csv(models_dir() / "oof_predictions.csv").set_index("project_id")
     assert oof.loc[ret["project_id"], "G25_time"].isna().all()
     assert oof.loc[ret["project_id"], "G25_prob"].notna().all()
+
+
+def test_model_card_has_baselines_intervals_and_ablation():
+    card = json.loads((models_dir() / "model_card.json").read_text())
+    for g in card["gates"].values():
+        ci = g["confidence_intervals_95"]
+        lo, hi = ci["time_overrun"]["r2"]
+        assert lo <= g["time_overrun"]["r2"]["mean"] <= hi + 0.02
+        assert "evm_rule" in g and "spi_only_linear" in ci["leave_company_out"]
+        assert 0 < g["interval_80pct_coverage"]["unseen_company"] <= 1
+        assert "time_overrun" in g["without_augmented_records"]

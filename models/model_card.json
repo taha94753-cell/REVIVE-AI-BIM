@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-12-10T06:53:31+00:00",
+  "trained_at": "2026-12-10T07:21:38+00:00",
   "training_scope": {
     "include_ongoing": false,
     "include_hypothetical": false
@@ -213,6 +213,134 @@
         "rmse": 9.928,
         "r2": 0.753
       },
+      "evm_rule": {
+        "model": "duration / SPI (standard earned-value forecast, no fitting; same with or without a company held out)",
+        "n": 80,
+        "mae": 30.509,
+        "r2": -2.05,
+        "ci_95": {
+          "mae": [
+            27.18,
+            34.696
+          ],
+          "r2": [
+            -9.694,
+            -1.076
+          ]
+        }
+      },
+      "confidence_intervals_95": {
+        "method": "Percentile bootstrap, 2000 resamples of the scored projects, out-of-fold predictions; 95% interval. High-risk on the projects with measured progress.",
+        "time_overrun": {
+          "mae": [
+            3.657,
+            5.116
+          ],
+          "r2": [
+            0.616,
+            0.964
+          ]
+        },
+        "cost_overrun": {
+          "mae": [
+            3.016,
+            4.209
+          ],
+          "r2": [
+            0.293,
+            0.685
+          ]
+        },
+        "high_risk": {
+          "auc": [
+            0.79,
+            0.956
+          ]
+        },
+        "spi_only_linear": {
+          "mae": [
+            4.85,
+            8.178
+          ],
+          "r2": [
+            0.331,
+            0.821
+          ]
+        },
+        "leave_company_out": {
+          "time_overrun": {
+            "mae": [
+              4.961,
+              7.721
+            ],
+            "r2": [
+              0.422,
+              0.86
+            ]
+          },
+          "cost_overrun": {
+            "mae": [
+              5.01,
+              6.376
+            ],
+            "r2": [
+              -0.531,
+              0.365
+            ]
+          },
+          "high_risk": {
+            "auc": [
+              0.778,
+              0.945
+            ]
+          },
+          "spi_only_linear": {
+            "mae": [
+              4.91,
+              8.406
+            ],
+            "r2": [
+              0.309,
+              0.804
+            ]
+          }
+        }
+      },
+      "interval_80pct_coverage": {
+        "random_folds": 0.802,
+        "unseen_company": 0.617
+      },
+      "without_augmented_records": {
+        "note": "Production models retrained with no augmented records on the training side; same folds, same scored projects.",
+        "time_overrun": {
+          "mae": {
+            "mean": 4.97,
+            "std": 0.172
+          },
+          "rmse": {
+            "mean": 7.389,
+            "std": 0.248
+          },
+          "r2": {
+            "mean": 0.863,
+            "std": 0.009
+          }
+        },
+        "leave_company_out": {
+          "time_overrun": {
+            "mae": 7.936,
+            "rmse": 13.036,
+            "r2": 0.575
+          },
+          "high_risk_auc": 0.802
+        },
+        "high_risk": {
+          "auc": {
+            "mean": 0.868,
+            "std": 0.006
+          }
+        }
+      },
       "no_progress_report": {
         "model": "random forest without SPI or CPI",
         "time_overrun": {
@@ -420,6 +548,134 @@
         "mae": 3.638,
         "rmse": 7.124,
         "r2": 0.873
+      },
+      "evm_rule": {
+        "model": "duration / SPI (standard earned-value forecast, no fitting; same with or without a company held out)",
+        "n": 80,
+        "mae": 18.229,
+        "r2": -0.105,
+        "ci_95": {
+          "mae": [
+            16.152,
+            20.762
+          ],
+          "r2": [
+            -2.885,
+            0.249
+          ]
+        }
+      },
+      "confidence_intervals_95": {
+        "method": "Percentile bootstrap, 2000 resamples of the scored projects, out-of-fold predictions; 95% interval. High-risk on the projects with measured progress.",
+        "time_overrun": {
+          "mae": [
+            2.474,
+            3.641
+          ],
+          "r2": [
+            0.803,
+            0.979
+          ]
+        },
+        "cost_overrun": {
+          "mae": [
+            2.122,
+            3.013
+          ],
+          "r2": [
+            0.607,
+            0.848
+          ]
+        },
+        "high_risk": {
+          "auc": [
+            0.877,
+            0.981
+          ]
+        },
+        "spi_only_linear": {
+          "mae": [
+            2.489,
+            5.189
+          ],
+          "r2": [
+            0.833,
+            0.899
+          ]
+        },
+        "leave_company_out": {
+          "time_overrun": {
+            "mae": [
+              3.113,
+              5.473
+            ],
+            "r2": [
+              0.707,
+              0.909
+            ]
+          },
+          "cost_overrun": {
+            "mae": [
+              3.024,
+              4.16
+            ],
+            "r2": [
+              0.281,
+              0.718
+            ]
+          },
+          "high_risk": {
+            "auc": [
+              0.85,
+              0.973
+            ]
+          },
+          "spi_only_linear": {
+            "mae": [
+              2.532,
+              5.429
+            ],
+            "r2": [
+              0.81,
+              0.889
+            ]
+          }
+        }
+      },
+      "interval_80pct_coverage": {
+        "random_folds": 0.802,
+        "unseen_company": 0.716
+      },
+      "without_augmented_records": {
+        "note": "Production models retrained with no augmented records on the training side; same folds, same scored projects.",
+        "time_overrun": {
+          "mae": {
+            "mean": 2.664,
+            "std": 0.107
+          },
+          "rmse": {
+            "mean": 3.621,
+            "std": 0.125
+          },
+          "r2": {
+            "mean": 0.967,
+            "std": 0.002
+          }
+        },
+        "leave_company_out": {
+          "time_overrun": {
+            "mae": 3.503,
+            "rmse": 7.559,
+            "r2": 0.857
+          },
+          "high_risk_auc": 0.855
+        },
+        "high_risk": {
+          "auc": {
+            "mean": 0.897,
+            "std": 0.005
+          }
+        }
       },
       "no_progress_report": {
         "model": "random forest without SPI or CPI",
@@ -752,5 +1008,5 @@
       "loco_risk_AUC": 0.901
     }
   ],
-  "training_seconds": 136.0
+  "training_seconds": 170.0
 }
