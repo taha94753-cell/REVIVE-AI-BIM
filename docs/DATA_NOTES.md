@@ -254,3 +254,82 @@ unchanged because the new projects have no measured progress data.
 - Five time-model variants were compared on the same folds before choosing this one, so the
   chosen figures carry a little selection optimism; external testing on new contractors with
   measured SPI is the check that settles it.
+
+## Defending the numbers (December 2026)
+
+Everything below is in `models/model_card.json` per gate: `evm_rule`, `spi_only_linear`,
+`confidence_intervals_95`, `interval_80pct_coverage` and `without_augmented_records`.
+Figures are filled in from the card in the table at the end of this section.
+
+**1. Baselines.** Every score sits next to two baselines on the same projects:
+- the **standard earned-value forecast**, duration / SPI (overrun = 1/SPI - 1), no fitting;
+- a **sign-constrained line on SPI** (fitted, the honest "SPI alone" baseline).
+The duration / SPI rule badly underestimates the overruns in this data: SPI at 25% ranges
+only 0.80 to 0.98 (middle half 0.91 to 0.93), so the rule forecasts about 9% where the
+median actual is 36%. The fitted SPI line shows SPI is the strongest single signal; the
+model's contribution is the gain over that line, which is largest for an unseen
+contractor at 25%. State it that way.
+
+**2. Uncertainty.** 95% percentile bootstrap intervals (2000 resamples of the scored
+projects, out-of-fold predictions kept) for time, cost and high-risk scores, random folds
+and unseen company, and for the SPI line. With 81 projects the intervals are wide and the
+model's and the SPI line's intervals overlap at 50%: quote the intervals, not only the means.
+The 80% forecast range shown in the app is set from random-fold residuals; for an unseen
+contractor it holds the actual overrun less often (see `interval_80pct_coverage`), so the
+app's range is optimistic for a new company.
+
+**3. Augmented records.** `without_augmented_records` retrains the production models with
+none of the 77 augmented records on the training side (same folds, same scored projects).
+At 50% the scores are as good or better without them. At 25% the unseen-company time score
+depends heavily on them. That is the weakest point of the 25% result: say so, and give both
+figures.
+
+**4. Sensitivity to SPI.** At 25% a change of 0.01 in SPI moves the fitted overrun by about
+7 points (3.6 at 50%). An SPI error of 0.02 is larger than the model's error, so SPI must
+come from a properly updated programme (`schedule_analysis.status`: SPI = EV / PV on the
+baseline's early dates; unreported activities are assumed on plan, which pulls SPI toward 1).
+The app's SPI has not yet been compared with a contractor's reported SPI on a real project.
+
+### The numbers (time overrun, 81 projects; MAE in points, [95% bootstrap interval])
+
+| | 25% random folds | 25% unseen company | 50% random folds | 50% unseen company |
+|---|---|---|---|---|
+| Median guess, MAE | 9.75 | 9.75 | 9.75 | 9.75 |
+| Duration / SPI rule, MAE / R² | 30.5 / -2.05 | same | 18.2 / -0.11 | same |
+| SPI line, R² | 0.75 [0.33, 0.82] | 0.74 [0.31, 0.80] | 0.87 [0.83, 0.90] | 0.86 [0.81, 0.89] |
+| **Production model, MAE** | **4.50** [3.66, 5.12] | **6.22** [4.96, 7.72] | **3.12** [2.47, 3.64] | **4.18** [3.11, 5.47] |
+| **Production model, R²** | **0.92** [0.62, 0.96] | **0.80** [0.42, 0.86] | **0.95** [0.80, 0.98] | **0.88** [0.71, 0.91] |
+| Without augmented records, MAE / R² | 4.97 / 0.86 | 7.94 / 0.58 | 2.66 / 0.97 | 3.50 / 0.86 |
+| 80% range holds the actual | 80% | 62% | 80% | 72% |
+| Cost R² | 0.53 [0.29, 0.69] | 0.06 [-0.53, 0.37] | 0.75 [0.61, 0.85] | 0.57 [0.28, 0.72] |
+| High-risk AUC (81) | 0.88 [0.79, 0.96] | 0.87 [0.78, 0.95] | 0.94 [0.88, 0.98] | 0.92 [0.85, 0.97] |
+
+Read it this way: the model clearly beats the median and the duration / SPI rule; it beats
+the fitted SPI line on the point estimates, but the intervals overlap, so with 81 projects
+the gain over SPI alone is suggestive, not proven. More real projects with measured SPI are
+what would settle it.
+
+### Data provenance (fill in the blanks before submission)
+
+What the repository can show:
+- 81 completed projects with a time outcome: C01 26, C02 24, C03 24, external 6, uncoded 1.
+  Sources: 55 from project records, 26 from "a mixture of records and recall". Respondents:
+  project managers 28, contractor 26, planning engineers 25, site engineer 1, consultant 1.
+  Contracts awarded 2009 to 2025.
+- 77 augmented records (32 SYN scenarios, 45 SCN rows with no verifiable source): train
+  only, never scored.
+- 64 company-return projects (C04 to C06): high-risk classifier only (above).
+- Known oddities an examiner may notice: cost overruns on the 81 fall in a narrow band
+  (5.4% to 45.4%, standard deviation 6.8); SPI at 25% is narrow (standard deviation 0.024)
+  yet strongly related to the final overrun; within-company overruns are very uniform
+  (contractor C: standard deviation 6 points).
+
+To be written by the project team (not knowable from the repository):
+- [ ] How respondents were reached, when the survey ran, and the response rate.
+- [ ] How SPI at 25% and 50% was obtained for each project (progress report, P6 update,
+      recalled) and whether anyone checked it against a document.
+- [ ] Why cost overruns fall in a narrow band (e.g. capped price adjustment in the
+      contracts, or a reporting convention).
+- [ ] How the 32 SYN scenarios were built, by whom, and why they are kept.
+- [ ] Where the 45 SCN rows came from, or a statement that the source is unknown.
+- [ ] Ethics: consent wording, anonymisation, who holds the private key sheet.

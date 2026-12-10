@@ -193,7 +193,7 @@ E-mail alerts: set `alerts.enabled: true` and the environment variables `SMTP_HO
 | 25% of contract time | 4.5 pts | 9.8 pts | 0.92 | 0.80 | 0.88 | 0.87 |
 | 50% of contract time | 3.1 pts | 9.8 pts | 0.95 | 0.88 | 0.94 | 0.92 |
 
-"Unseen company" is leave-one-company-out: trained on the other contractors, tested on the held-out one. Augmented records (scenario rows, not verified projects; `is_hypothetical` in the data) join the training side and are never scored. Ongoing projects are not used for training. Read `docs/DATA_NOTES.md` before quoting any number: it compares this design with SPI alone and with the earlier XGBoost model on all answers, and explains why the 25% cost forecast is indicative only.
+95% bootstrap intervals, the duration / SPI and SPI-line baselines, and the scores without the augmented records are in `docs/DATA_NOTES.md` ("Defending the numbers"): with 81 projects the intervals are wide, and the gain over SPI alone is suggestive, not proven. "Unseen company" is leave-one-company-out: trained on the other contractors, tested on the held-out one. Augmented records (scenario rows, not verified projects; `is_hypothetical` in the data) join the training side and are never scored. Ongoing projects are not used for training. Read `docs/DATA_NOTES.md` before quoting any number: it compares this design with SPI alone and with the earlier XGBoost model on all answers, and explains why the 25% cost forecast is indicative only.
 
 ## Repository layout
 

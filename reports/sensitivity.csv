@@ -1,9 +1,9 @@
 scope,gate,n,time_MAE,time_R2,loco_time_MAE,loco_time_R2,baseline_MAE,risk_AUC
-Real completed projects (production),G25,81,5.82,0.673,6.94,0.36,9.75,0.902
-Real completed projects (production),G50,81,4.56,0.732,6.35,0.382,9.75,0.923
-Real projects incl. ongoing,G25,88,7.84,0.628,10.89,0.311,13.68,0.899
-Real projects incl. ongoing,G50,88,5.67,0.795,8.86,0.5,13.68,0.927
-All records incl. hypothetical,G25,156,10.22,0.671,12.87,0.605,20.8,0.942
-All records incl. hypothetical,G50,156,8.43,0.755,14.17,0.491,20.8,0.962
-"Real completed, SPI/CPI removed",G25,81,6.78,0.634,8.55,0.302,9.75,0.808
-"Real completed, SPI/CPI removed",G50,81,6.1,0.687,7.79,0.336,9.75,0.86
+Real completed projects (production),G25,81,4.85,0.869,7.94,0.575,9.75,0.902
+Real completed projects (production),G50,81,2.72,0.967,3.5,0.857,9.75,0.923
+Real projects incl. ongoing,G25,88,8.16,0.687,15.53,-0.296,13.68,0.899
+Real projects incl. ongoing,G50,88,6.5,0.785,16.64,-0.278,13.68,0.927
+All records incl. hypothetical,G25,156,10.69,0.663,13.34,0.61,20.8,0.942
+All records incl. hypothetical,G50,156,9.06,0.737,12.65,0.629,20.8,0.962
+"Real completed, SPI/CPI removed",G25,81,5.56,0.816,7.74,0.254,9.75,0.808
+"Real completed, SPI/CPI removed",G50,81,5.16,0.845,7.59,0.277,9.75,0.86
