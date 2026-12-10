@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-11-14T10:10:39+00:00",
+  "trained_at": "2026-12-10T06:53:31+00:00",
   "training_scope": {
     "include_ongoing": false,
     "include_hypothetical": false
@@ -52,10 +52,46 @@
       "C02",
       "C03",
       "EXT"
-    ]
+    ],
+    "risk_only": {
+      "n_projects": 64,
+      "by_source": {
+        "C06": 30,
+        "C04": 24,
+        "C05": 10
+      },
+      "hypothetical": 0,
+      "by_status": {
+        "Completed": 64
+      },
+      "by_type": {
+        "Highway": 18,
+        "Public building": 14,
+        "Industrial": 12,
+        "Water & sanitation": 5,
+        "Commercial building": 5,
+        "Bridge": 4,
+        "Unknown": 3,
+        "Residential building": 3
+      },
+      "time_overrun_pct": {
+        "mean": 61.1,
+        "50%": 33.5,
+        "min": 0.4,
+        "max": 180.3
+      },
+      "cost_overrun_pct": {
+        "mean": 38.6,
+        "50%": 25.8,
+        "min": 0.0,
+        "max": 119.3
+      },
+      "note": "Real completed projects from company returns without a measured SPI or CPI (their SPI/CPI sheet is back-calculated from the outcome and is never read). They train and are scored only in the high-risk classifier; the time and cost forecasts and the no-progress-report model use the projects above."
+    }
   },
   "high_risk_threshold_pct": 40,
   "model": "forest",
+  "time_model": "SPI line (sign-constrained) + random forest on its residuals, blended rows",
   "feature_set": "core",
   "sign_constraints": {},
   "validation": "Repeated 5-fold cross-validation x 3 repeats (out-of-fold predictions), plus leave-one-company-out; final models refitted on all records.",
@@ -73,7 +109,7 @@
   "versions": {
     "python": "3.13.18",
     "xgboost": "3.4.1",
-    "scikit-learn": "1.9.1",
+    "scikit-learn": "1.10.0",
     "shap": "0.54.1"
   },
   "gates": {
@@ -83,21 +119,21 @@
       "n_encoded_columns": 10,
       "time_overrun": {
         "mae": {
-          "mean": 4.301,
-          "std": 0.104
+          "mean": 4.498,
+          "std": 0.122
         },
         "rmse": {
-          "mean": 5.758,
-          "std": 0.067
+          "mean": 5.631,
+          "std": 0.101
         },
         "r2": {
-          "mean": 0.917,
-          "std": 0.002
+          "mean": 0.921,
+          "std": 0.003
         },
         "baseline_median_mae": 9.75,
         "interval_80pct_residuals": [
-          -5.28,
-          6.77
+          -7.12,
+          6.5
         ]
       },
       "cost_overrun": {
@@ -116,35 +152,56 @@
       },
       "high_risk": {
         "auc": {
-          "mean": 0.875,
-          "std": 0.006
+          "mean": 0.87,
+          "std": 0.004
         },
         "f1": {
-          "mean": 0.709,
-          "std": 0.02
+          "mean": 0.686,
+          "std": 0.016
         },
         "accuracy": {
-          "mean": 0.848,
-          "std": 0.015
+          "mean": 0.784,
+          "std": 0.007
         },
         "precision": {
-          "mean": 0.828,
-          "std": 0.077
+          "mean": 0.731,
+          "std": 0.012
         },
         "recall": {
-          "mean": 0.625,
-          "std": 0.034
+          "mean": 0.648,
+          "std": 0.032
         },
-        "positives": 24,
-        "majority_class_accuracy": 0.704
+        "n_projects": 145,
+        "positives": 53,
+        "majority_class_accuracy": 0.634,
+        "by_subset": {
+          "note": "Out-of-fold AUC pooled over repeats, by subset; 'without' = the classifier trained on the measured-progress projects alone.",
+          "measured_progress": {
+            "n": 81,
+            "auc": 0.883,
+            "loco_auc": 0.871,
+            "auc_without": 0.877,
+            "loco_auc_without": 0.887
+          },
+          "risk_only": {
+            "n": 64,
+            "auc": 0.827,
+            "loco_auc": 0.755
+          }
+        }
       },
       "leave_company_out": {
         "time_overrun": {
-          "mae": 6.071,
-          "rmse": 11.977,
-          "r2": 0.641
+          "mae": 6.224,
+          "rmse": 8.873,
+          "r2": 0.803
         },
-        "high_risk_auc": 0.887,
+        "cost_overrun": {
+          "mae": 5.686,
+          "rmse": 6.502,
+          "r2": 0.062
+        },
+        "high_risk_auc": 0.837,
         "spi_only_linear": {
           "mae": 6.504,
           "rmse": 10.243,
@@ -160,107 +217,107 @@
         "model": "random forest without SPI or CPI",
         "time_overrun": {
           "mae": {
-            "mean": 7.02,
-            "std": 0.233
+            "mean": 5.371,
+            "std": 0.226
           },
           "rmse": {
-            "mean": 9.752,
-            "std": 0.518
+            "mean": 6.961,
+            "std": 0.322
           },
           "r2": {
-            "mean": 0.761,
-            "std": 0.026
+            "mean": 0.879,
+            "std": 0.011
           },
           "interval_80pct_residuals": [
-            -5.89,
-            13.1
+            -6.72,
+            8.52
           ]
         },
         "cost_overrun": {
           "mae": {
-            "mean": 4.816,
-            "std": 0.139
+            "mean": 4.704,
+            "std": 0.112
           },
           "rmse": {
-            "mean": 6.541,
-            "std": 0.135
+            "mean": 6.559,
+            "std": 0.102
           },
           "r2": {
-            "mean": 0.05,
-            "std": 0.039
+            "mean": 0.045,
+            "std": 0.03
           }
         },
         "high_risk": {
           "auc": {
-            "mean": 0.808,
-            "std": 0.012
+            "mean": 0.818,
+            "std": 0.013
           },
           "f1": {
-            "mean": 0.731,
-            "std": 0.009
+            "mean": 0.702,
+            "std": 0.014
           },
           "accuracy": {
-            "mean": 0.872,
+            "mean": 0.86,
             "std": 0.006
           },
           "precision": {
-            "mean": 0.978,
-            "std": 0.031
+            "mean": 0.954,
+            "std": 0.033
           },
           "recall": {
-            "mean": 0.583,
-            "std": 0.0
+            "mean": 0.556,
+            "std": 0.02
           }
         },
         "leave_company_out": {
           "time_overrun": {
-            "mae": 8.156,
-            "rmse": 15.178,
-            "r2": 0.424
+            "mae": 7.257,
+            "rmse": 12.733,
+            "r2": 0.594
           },
-          "high_risk_auc": 0.815
+          "high_risk_auc": 0.822
         }
       },
       "top_drivers": [
         {
+          "key": "spi_25",
+          "label": "SPI at 25% of time",
+          "mean_abs_shap": 11.266
+        },
+        {
           "key": "late_payments_q1",
           "label": "IPCs paid more than 30 days late",
-          "mean_abs_shap": 6.988
+          "mean_abs_shap": 5.746
         },
         {
           "key": "variations_q1",
           "label": "Variation orders so far",
-          "mean_abs_shap": 6.395
-        },
-        {
-          "key": "spi_25",
-          "label": "SPI at 25% of time",
-          "mean_abs_shap": 6.111
-        },
-        {
-          "key": "duration_setting",
-          "label": "How the duration was set",
-          "mean_abs_shap": 3.323
+          "mean_abs_shap": 1.993
         },
         {
           "key": "cert_25",
           "label": "Value certified at 25% of time",
-          "mean_abs_shap": 1.288
+          "mean_abs_shap": 1.0
         },
         {
           "key": "cpi_25",
           "label": "CPI at 25% of time",
-          "mean_abs_shap": 0.801
+          "mean_abs_shap": 0.955
         },
         {
-          "key": "planned_months",
-          "label": "Original contract duration",
-          "mean_abs_shap": 0.399
+          "key": "duration_setting",
+          "label": "How the duration was set",
+          "mean_abs_shap": 0.784
         },
         {
           "key": "subcontractor_q1",
           "label": "Subcontractor performance",
-          "mean_abs_shap": 0.34
+          "mean_abs_shap": 0.556
+        },
+        {
+          "key": "planned_months",
+          "label": "Original contract duration",
+          "mean_abs_shap": 0.481
         }
       ]
     },
@@ -270,21 +327,21 @@
       "n_encoded_columns": 13,
       "time_overrun": {
         "mae": {
-          "mean": 3.598,
-          "std": 0.083
+          "mean": 3.118,
+          "std": 0.132
         },
         "rmse": {
-          "mean": 5.096,
-          "std": 0.169
+          "mean": 4.326,
+          "std": 0.159
         },
         "r2": {
-          "mean": 0.935,
-          "std": 0.004
+          "mean": 0.953,
+          "std": 0.003
         },
         "baseline_median_mae": 9.75,
         "interval_80pct_residuals": [
-          -4.67,
-          4.44
+          -2.37,
+          5.48
         ]
       },
       "cost_overrun": {
@@ -303,35 +360,56 @@
       },
       "high_risk": {
         "auc": {
-          "mean": 0.916,
-          "std": 0.006
+          "mean": 0.901,
+          "std": 0.005
         },
         "f1": {
-          "mean": 0.78,
-          "std": 0.03
+          "mean": 0.704,
+          "std": 0.003
         },
         "accuracy": {
-          "mean": 0.881,
-          "std": 0.021
-        },
-        "precision": {
-          "mean": 0.871,
-          "std": 0.072
-        },
-        "recall": {
-          "mean": 0.708,
+          "mean": 0.793,
           "std": 0.0
         },
-        "positives": 24,
-        "majority_class_accuracy": 0.704
+        "precision": {
+          "mean": 0.738,
+          "std": 0.005
+        },
+        "recall": {
+          "mean": 0.673,
+          "std": 0.009
+        },
+        "n_projects": 145,
+        "positives": 53,
+        "majority_class_accuracy": 0.634,
+        "by_subset": {
+          "note": "Out-of-fold AUC pooled over repeats, by subset; 'without' = the classifier trained on the measured-progress projects alone.",
+          "measured_progress": {
+            "n": 81,
+            "auc": 0.936,
+            "loco_auc": 0.92,
+            "auc_without": 0.916,
+            "loco_auc_without": 0.896
+          },
+          "risk_only": {
+            "n": 64,
+            "auc": 0.815,
+            "loco_auc": 0.802
+          }
+        }
       },
       "leave_company_out": {
         "time_overrun": {
-          "mae": 5.159,
-          "rmse": 10.313,
-          "r2": 0.734
+          "mae": 4.18,
+          "rmse": 6.842,
+          "r2": 0.883
         },
-        "high_risk_auc": 0.896,
+        "cost_overrun": {
+          "mae": 3.587,
+          "rmse": 4.385,
+          "r2": 0.573
+        },
+        "high_risk_auc": 0.881,
         "spi_only_linear": {
           "mae": 3.758,
           "rmse": 7.597,
@@ -347,107 +425,107 @@
         "model": "random forest without SPI or CPI",
         "time_overrun": {
           "mae": {
-            "mean": 6.351,
-            "std": 0.217
+            "mean": 5.276,
+            "std": 0.126
           },
           "rmse": {
-            "mean": 8.896,
-            "std": 0.356
+            "mean": 6.823,
+            "std": 0.2
           },
           "r2": {
-            "mean": 0.802,
-            "std": 0.016
+            "mean": 0.883,
+            "std": 0.007
           },
           "interval_80pct_residuals": [
-            -7.0,
-            8.61
+            -5.26,
+            7.61
           ]
         },
         "cost_overrun": {
           "mae": {
-            "mean": 5.071,
-            "std": 0.032
+            "mean": 4.94,
+            "std": 0.042
           },
           "rmse": {
-            "mean": 7.028,
-            "std": 0.095
+            "mean": 6.968,
+            "std": 0.051
           },
           "r2": {
-            "mean": -0.096,
-            "std": 0.03
+            "mean": -0.077,
+            "std": 0.016
           }
         },
         "high_risk": {
           "auc": {
-            "mean": 0.87,
-            "std": 0.005
+            "mean": 0.874,
+            "std": 0.013
           },
           "f1": {
-            "mean": 0.731,
-            "std": 0.035
+            "mean": 0.734,
+            "std": 0.028
           },
           "accuracy": {
-            "mean": 0.848,
-            "std": 0.023
+            "mean": 0.86,
+            "std": 0.012
           },
           "precision": {
-            "mean": 0.772,
-            "std": 0.054
+            "mean": 0.839,
+            "std": 0.008
           },
           "recall": {
-            "mean": 0.694,
-            "std": 0.02
+            "mean": 0.653,
+            "std": 0.039
           }
         },
         "leave_company_out": {
           "time_overrun": {
-            "mae": 7.909,
-            "rmse": 13.296,
-            "r2": 0.558
+            "mae": 7.036,
+            "rmse": 11.618,
+            "r2": 0.662
           },
-          "high_risk_auc": 0.807
+          "high_risk_auc": 0.872
         }
       },
       "top_drivers": [
         {
-          "key": "cert_50",
-          "label": "Value certified at 50% of time",
-          "mean_abs_shap": 12.469
-        },
-        {
           "key": "spi_50",
           "label": "SPI at 50% of time",
-          "mean_abs_shap": 5.756
+          "mean_abs_shap": 13.561
         },
         {
-          "key": "variations_q1",
-          "label": "Variation orders so far",
-          "mean_abs_shap": 4.423
-        },
-        {
-          "key": "cert_25",
-          "label": "Value certified at 25% of time",
-          "mean_abs_shap": 0.789
+          "key": "cert_50",
+          "label": "Value certified at 50% of time",
+          "mean_abs_shap": 3.016
         },
         {
           "key": "late_payments_q1",
           "label": "IPCs paid more than 30 days late",
-          "mean_abs_shap": 0.788
+          "mean_abs_shap": 1.422
         },
         {
-          "key": "design_status",
-          "label": "Design status at award",
-          "mean_abs_shap": 0.763
+          "key": "variations_q1",
+          "label": "Variation orders so far",
+          "mean_abs_shap": 0.86
+        },
+        {
+          "key": "cert_25",
+          "label": "Value certified at 25% of time",
+          "mean_abs_shap": 0.849
         },
         {
           "key": "spi_25",
           "label": "SPI at 25% of time",
-          "mean_abs_shap": 0.617
+          "mean_abs_shap": 0.664
         },
         {
-          "key": "duration_setting",
-          "label": "How the duration was set",
-          "mean_abs_shap": 0.602
+          "key": "cpi_25",
+          "label": "CPI at 25% of time",
+          "mean_abs_shap": 0.58
+        },
+        {
+          "key": "design_status",
+          "label": "Design status at award",
+          "mean_abs_shap": 0.41
         }
       ]
     }
@@ -466,14 +544,14 @@
     },
     {
       "gate": "G25",
-      "model": "Random Forest, blended training rows (production)",
-      "time_MAE": 4.3,
-      "time_R2": 0.917,
-      "risk_AUC": 0.875,
-      "risk_F1": 0.709,
-      "loco_time_MAE": 6.07,
-      "loco_time_R2": 0.641,
-      "loco_risk_AUC": 0.887
+      "model": "SPI line + random forest on residuals, blended rows (production time model)",
+      "time_MAE": 4.5,
+      "time_R2": 0.921,
+      "risk_AUC": 0.87,
+      "risk_F1": 0.686,
+      "loco_time_MAE": 6.22,
+      "loco_time_R2": 0.803,
+      "loco_risk_AUC": 0.837
     },
     {
       "gate": "G25",
@@ -488,14 +566,25 @@
     },
     {
       "gate": "G25",
+      "model": "Random Forest, blended training rows (previous production)",
+      "time_MAE": 4.3,
+      "time_R2": 0.917,
+      "risk_AUC": NaN,
+      "risk_F1": NaN,
+      "loco_time_MAE": 6.07,
+      "loco_time_R2": 0.641,
+      "loco_risk_AUC": NaN
+    },
+    {
+      "gate": "G25",
       "model": "Random forest, no SPI or CPI (fallback)",
-      "time_MAE": 7.02,
-      "time_R2": 0.761,
-      "risk_AUC": 0.808,
-      "risk_F1": 0.731,
-      "loco_time_MAE": 8.16,
-      "loco_time_R2": 0.424,
-      "loco_risk_AUC": 0.815
+      "time_MAE": 5.37,
+      "time_R2": 0.879,
+      "risk_AUC": 0.818,
+      "risk_F1": 0.702,
+      "loco_time_MAE": 7.26,
+      "loco_time_R2": 0.594,
+      "loco_risk_AUC": 0.822
     },
     {
       "gate": "G25",
@@ -565,14 +654,14 @@
     },
     {
       "gate": "G50",
-      "model": "Random Forest, blended training rows (production)",
-      "time_MAE": 3.6,
-      "time_R2": 0.935,
-      "risk_AUC": 0.916,
-      "risk_F1": 0.78,
-      "loco_time_MAE": 5.16,
-      "loco_time_R2": 0.734,
-      "loco_risk_AUC": 0.896
+      "model": "SPI line + random forest on residuals, blended rows (production time model)",
+      "time_MAE": 3.12,
+      "time_R2": 0.953,
+      "risk_AUC": 0.901,
+      "risk_F1": 0.704,
+      "loco_time_MAE": 4.18,
+      "loco_time_R2": 0.883,
+      "loco_risk_AUC": 0.881
     },
     {
       "gate": "G50",
@@ -587,14 +676,25 @@
     },
     {
       "gate": "G50",
+      "model": "Random Forest, blended training rows (previous production)",
+      "time_MAE": 3.6,
+      "time_R2": 0.935,
+      "risk_AUC": NaN,
+      "risk_F1": NaN,
+      "loco_time_MAE": 5.16,
+      "loco_time_R2": 0.734,
+      "loco_risk_AUC": NaN
+    },
+    {
+      "gate": "G50",
       "model": "Random forest, no SPI or CPI (fallback)",
-      "time_MAE": 6.35,
-      "time_R2": 0.802,
-      "risk_AUC": 0.87,
-      "risk_F1": 0.731,
-      "loco_time_MAE": 7.91,
-      "loco_time_R2": 0.558,
-      "loco_risk_AUC": 0.807
+      "time_MAE": 5.28,
+      "time_R2": 0.883,
+      "risk_AUC": 0.874,
+      "risk_F1": 0.734,
+      "loco_time_MAE": 7.04,
+      "loco_time_R2": 0.662,
+      "loco_risk_AUC": 0.872
     },
     {
       "gate": "G50",
@@ -652,5 +752,5 @@
       "loco_risk_AUC": 0.901
     }
   ],
-  "training_seconds": 96.8
+  "training_seconds": 136.0
 }

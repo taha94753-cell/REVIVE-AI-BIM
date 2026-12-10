@@ -186,12 +186,12 @@ Every threshold and assumption lives in `config/config.yaml`: risk bands, health
 
 E-mail alerts: set `alerts.enabled: true` and the environment variables `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `ALERT_TO`. Without them, alerts are written to `data/outbox/` as `.eml` files, which is fine for a demo.
 
-## Current results (81 real completed projects)
+## Current results (81 real completed projects; high-risk classifier also on 64 company-return projects)
 
-| Checkpoint | Time-overrun error | Guessing the median | R² | R², unseen company | High-risk AUC | AUC, unseen company |
+| Checkpoint | Time-overrun error | Guessing the median | R² | R², unseen company | High-risk AUC (81) | AUC, unseen company (81) |
 |---|---|---|---|---|---|---|
-| 25% of contract time | 4.3 pts | 9.8 pts | 0.92 | 0.64 | 0.88 | 0.89 |
-| 50% of contract time | 3.6 pts | 9.8 pts | 0.94 | 0.73 | 0.92 | 0.90 |
+| 25% of contract time | 4.5 pts | 9.8 pts | 0.92 | 0.80 | 0.88 | 0.87 |
+| 50% of contract time | 3.1 pts | 9.8 pts | 0.95 | 0.88 | 0.94 | 0.92 |
 
 "Unseen company" is leave-one-company-out: trained on the other contractors, tested on the held-out one. Augmented records (scenario rows, not verified projects; `is_hypothetical` in the data) join the training side and are never scored. Ongoing projects are not used for training. Read `docs/DATA_NOTES.md` before quoting any number: it compares this design with SPI alone and with the earlier XGBoost model on all answers, and explains why the 25% cost forecast is indicative only.
 

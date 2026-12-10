@@ -187,3 +187,70 @@ Collect completed projects and score them before merging:
    constraints on a forest were tried and made it worse, so the forest has no direction constraints.
    Explanations are TreeSHAP values (exact and additive). Without direction constraints an answer can
    occasionally push the forecast the unexpected way; read the explanation before acting on it.
+
+## December 2026: company returns from three more contractors (C04-C06, 64 projects)
+
+Three contractors sent portfolio workbooks (`python -m revive ingest-returns FILE=CODE ...`
+writes `data/processed/company_returns.csv`; the workbooks and the code key stay out of the repo).
+All 64 projects are completed. None repeats a project already in the data: 40 share
+a round original cost with an existing project, but type, province, dates and final
+cost all differ.
+
+**What they cannot give.** Their SPI/CPI sheet says it was *back-calculated from each
+project's final schedule and cost outcome (not surveyed)*. That is outcome leakage, so
+it is never read and no measured SPI or CPI exists for these projects. Funding, how the
+duration was set and value certified are not in the returns either, and the 1 to 5
+design-completeness rating is a different question from design status at award, so all
+of these stay blank rather than being guessed.
+
+**What was tested** (leave-one-company-out over all seven companies, the old 81 and the
+new 64 scored separately):
+
+| Use of the 64 | Effect |
+|---|---|
+| Merged as real projects in every model | 25% time MAE 4.30 to 19.5, R² 0.92 to 0.38; on the old 81 alone MAE 4.2 to 8.2 |
+| Training-only rows for the no-progress-report model | its R² on the old 81 falls 0.77 to 0.58 |
+| Training and scoring the **high-risk classifier only** | kept (below) |
+
+The current no-progress-report model does not transfer to them (R² -0.20 on the 64):
+their overruns are larger (22 of 64 above 100%) and, within them, only the
+subcontractor rating tracks the outcome (r = -0.63).
+
+**Production setting.** The 64 are `risk_only`: they train and are scored only in the
+high-risk classifier (overrun above 40%). The time and cost forecasts, the
+no-progress-report model, the applicability check and the sensitivity table use the
+81 projects with measured progress, so their figures are unchanged. The card reports
+the classifier on all 145 and by subset (`high_risk.by_subset`):
+
+| High-risk AUC (out-of-fold) | 25%: without | 25%: with | 50%: without | 50%: with |
+|---|---|---|---|---|
+| Old 81, random folds | 0.877 | 0.883 | 0.916 | 0.936 |
+| Old 81, unseen company | 0.887 | 0.871 | 0.896 | 0.920 |
+| C04-C06, unseen company | 0.42 | 0.755 | 0.65 | 0.802 |
+
+At the 0.5 cut-off, F1 on the old 81 falls (25%: 0.73 to 0.67; 50%: 0.77 to 0.74), and
+the card's headline AUC/F1 are now over 145 projects, so they are lower than before
+(25% AUC 0.875 to 0.870, 50% 0.916 to 0.901). Say it this way: adding three new
+contractors made the risk classifier rank risk better for contractors it has not
+seen, at a small cost at 25% on the original companies; the overrun forecasts are
+unchanged because the new projects have no measured progress data.
+
+### Model update (December 2026, same folds, 81 projects with measured progress)
+
+- **Time model: SPI line plus forest** (`training.time_model: hybrid`, `forest.HybridModel`,
+  from the earlier hybrid branch, now trained with the blended rows). A sign-constrained line
+  on SPI carries the forecast beyond the overruns seen in training, which trees cannot do,
+  and the forest learns what the line misses. Unseen company: 25% R² 0.641 to 0.803 (MAE
+  6.07 to 6.22), 50% R² 0.734 to 0.883 (MAE 5.16 to 4.18). Random folds: 25% MAE 4.30 to
+  4.50 (R² 0.917 to 0.921), 50% MAE 3.60 to 3.12 (R² 0.935 to 0.953). At 50% the SPI-only
+  line still has a lower unseen-company MAE (3.76), with a lower R² (0.856).
+- **No-progress-report model: the production forest** replaces the XGBoost random forest
+  (`fallback_forest` is gone). Better on every figure: unseen company R² 0.424 to 0.594 (25%)
+  and 0.558 to 0.662 (50%); random folds R² 0.761 to 0.879 and 0.802 to 0.883. Its cost
+  forecast stays no better than the average (R² 0.05 / -0.08).
+- **Cost model unchanged.** A CPI line plus forest helped on random folds but not for an
+  unseen company at 25%. The card now also reports the cost model's unseen-company score
+  (R² 0.06 at 25%, 0.57 at 50%): the 25% cost forecast does not transfer to a new contractor.
+- Five time-model variants were compared on the same folds before choosing this one, so the
+  chosen figures carry a little selection optimism; external testing on new contractors with
+  measured SPI is the check that settles it.

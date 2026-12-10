@@ -161,9 +161,49 @@ def test_forest_contributions_add_up_exactly_and_survive_json(tmp_path):
         assert np.allclose((again.predict(X) if kind == "reg" else again.predict_proba(X)[:, 1]), pred, atol=1e-4)
 
 
+def test_hybrid_contributions_add_up_follow_spi_sign_and_survive_json(tmp_path):
+    from revive.forest import HybridModel
+    from revive.modeling import load_model
+    rng = np.random.default_rng(5)
+    X = pd.DataFrame({"spi_25": rng.uniform(0.5, 1.1, 90), "variations_q1": rng.integers(0, 6, 90).astype(float),
+                      "noise": rng.normal(size=90)})
+    X.loc[::11, "variations_q1"] = np.nan
+    y = 120 - 90 * X["spi_25"] + 3 * X["variations_q1"].fillna(2) + rng.normal(scale=2, size=90)
+    m = HybridModel(signs={"spi_25": -1, "variations_q1": +1}).fit(X, y)
+    base, c = m.contributions(X)
+    assert np.allclose(base + c.sum(axis=1), m.predict(X), atol=1e-6)
+    assert m.line.coef[0] <= 0                                  # SPI up never pushes the line up
+    far = X.iloc[:1].assign(spi_25=0.3)                         # below anything seen in training
+    assert m.predict(far)[0] > y.max() - 5                      # the line carries the forecast beyond the data
+    m.save_model(tmp_path / "time.json")
+    again = load_model(tmp_path / "time.json", "reg")
+    assert isinstance(again, HybridModel) and np.allclose(again.predict(X), m.predict(X), atol=1e-4)
+
+
 def test_production_forecast_parts_add_up():
     from revive.inference import get_predictor
     p = get_predictor()
     out = p.predict(p.inputs_for(p.dataset["project_id"].iloc[0]))
     total = out["explanation"]["base_value"] + sum(c["shap"] for c in out["explanation"]["contributions"])
     assert out["mode"] == "standard" and abs(total - out["time_overrun_pct"]) < 0.5 and out["actions"] is not None
+
+
+def test_company_returns_train_only_the_high_risk_classifier():
+    """Company returns have no measured SPI/CPI: they must never carry one, never be
+    hypothetical, and never enter the time or cost forecasts (risk classifier only)."""
+    from revive.data import load_clean
+    df = load_clean()
+    ret = df[df["risk_only"]]
+    if ret.empty:
+        return
+    assert not ret["is_hypothetical"].any()
+    assert ret[["spi_25", "spi_50", "cpi_25", "cpi_50"]].isna().all().all()
+    card = json.loads((models_dir() / "model_card.json").read_text())
+    real = df[~df["risk_only"] & ~df["is_hypothetical"].astype(bool) & df["status"].eq("Completed")]
+    assert card["dataset"]["n_projects"] == len(real)
+    assert card["dataset"]["risk_only"]["n_projects"] == len(ret)
+    meta = json.loads((models_dir() / "G25" / "meta.json").read_text())
+    assert meta["n_train"] == len(real)
+    oof = pd.read_csv(models_dir() / "oof_predictions.csv").set_index("project_id")
+    assert oof.loc[ret["project_id"], "G25_time"].isna().all()
+    assert oof.loc[ret["project_id"], "G25_prob"].notna().all()

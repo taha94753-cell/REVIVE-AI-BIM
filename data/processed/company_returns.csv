@@ -1,0 +1,65 @@
+project_id,source_group,is_hypothetical,risk_only,info_source,respondent_role,project_type,contract_type,client_sector,province,contract_value,planned_months,floor_area_m2,storeys,length_km,pec_category,variations_q1,rfis_q1,late_payments_q1,material_events_q1,weather_days_q1,labour_q1,subcontractor_q1,status,award_year,eot_months,actual_months,time_overrun_pct,cost_overrun_pct,original_cost_pkr_m
+C04-01,C04,False,True,Company records,Cost Control Engineer,Highway,Item-rate,,Gilgit-Baltistan,> 5 billion,28.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,3,4,Completed,2021,1.3,29.9,6.93,0.12,12500
+C04-02,C04,False,True,Company records,Quantity Surveyor,Highway,EPC,,Khyber Pakhtunkhwa,> 5 billion,26.0,0.0,0.0,0.0,C-A,4-6,6-15,1-2,1-2,11-30,3,2,Completed,2020,29.2,61.3,135.48,62.14,9800
+C04-03,C04,False,True,Company records,Contracts Manager,Highway,Item-rate,,Balochistan,> 5 billion,24.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,11-30,3,3,Completed,2019,27.6,52.9,120.25,64.34,7600
+C04-04,C04,False,True,Company records,Project Manager,Highway,Item-rate,,Balochistan,> 5 billion,23.0,0.0,0.0,0.0,C-A,1-3,6-15,1-2,1-2,1-10,3,3,Completed,2020,1.0,24.0,4.43,6.29,6200
+C04-05,C04,False,True,Company records,Planning Engineer,Bridge,Item-rate,,Punjab,1-5 billion,19.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,11-30,4,4,Completed,2023,3.9,27.2,43.08,22.65,3400
+C04-06,C04,False,True,Company records,Planning Engineer,Industrial,Item-rate,,Punjab,1-5 billion,18.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,4,5 - very good,Completed,2022,0.7,18.9,5.3,7.5,2600
+C04-07,C04,False,True,Company records,Construction Manager,Public building,Item-rate,,Punjab,1-5 billion,20.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,3,3,Completed,2019,1.1,21.3,6.41,2.05,3900
+C04-08,C04,False,True,Company records,Cost Control Engineer,Water & sanitation,Item-rate,,Khyber Pakhtunkhwa,1-5 billion,18.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,4,5 - very good,Completed,2020,4.1,22.9,27.61,25.17,2900
+C04-09,C04,False,True,Company records,Quantity Surveyor,,Item-rate,,Punjab,1-5 billion,16.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,4,2,Completed,2021,4.4,20.9,30.39,28.33,1800
+C04-10,C04,False,True,Company records,Project Manager,Public building,Item-rate,,Balochistan,1-5 billion,15.0,0.0,0.0,0.0,C-A,1-3,6-15,1-2,1-2,1-10,3,5 - very good,Completed,2020,0.7,16.1,7.44,1.15,1300
+C04-11,C04,False,True,Company records,Project Director,Highway,Item-rate,,Sindh,500 million - 1 billion,14.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,11-30,2,2,Completed,2022,18.4,37.0,164.08,62.11,950
+C04-12,C04,False,True,Company records,Senior Site Engineer,Highway,Item-rate,Donor-funded,Gilgit-Baltistan,1-5 billion,16.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,0,1-10,5 - very good,2,Completed,2019,0.1,16.1,0.41,8.68,1900
+C04-13,C04,False,True,Company records,Quantity Surveyor,Highway,Item-rate,,Khyber Pakhtunkhwa,1-5 billion,14.9,0.0,0.0,0.0,C-A,0,1-5,1-2,1-2,11-30,4,3,Completed,2021,0.8,16.1,7.69,1.67,1500
+C04-14,C04,False,True,Company records,Quantity Surveyor,Industrial,Item-rate,,Punjab,1-5 billion,14.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,3,2,Completed,2023,7.6,30.1,114.75,82.73,1100
+C04-15,C04,False,True,Company records,Project Manager,Water & sanitation,Item-rate,,Sindh,500 million - 1 billion,13.0,0.0,0.0,0.0,C-A,0,1-5,1-2,1-2,1-10,1 - very poor,2,Completed,2021,21.5,35.0,169.19,45.45,880
+C04-16,C04,False,True,Company records,Planning Engineer,Commercial building,Item-rate,Private,Islamabad Capital Territory,500 million - 1 billion,13.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,2,2,Completed,2019,14.6,28.3,117.17,64.19,740
+C04-17,C04,False,True,Company records,Quantity Surveyor,Bridge,Item-rate,,Khyber Pakhtunkhwa,500 million - 1 billion,12.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,11-30,3,2,Completed,2022,2.6,17.1,42.19,26.79,560
+C04-18,C04,False,True,Company records,Quantity Surveyor,Highway,Item-rate,,Punjab,200-500 million,11.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,0,1-10,3,3,Completed,2023,17.2,29.3,165.18,83.33,420
+C04-19,C04,False,True,Company records,Senior Site Engineer,Public building,Item-rate,,Punjab,200-500 million,10.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,0,1-10,2,2,Completed,2020,8.9,24.0,140.92,119.35,310
+C04-20,C04,False,True,Company records,Senior Site Engineer,Bridge,Item-rate,,Balochistan,200-500 million,10.0,0.0,0.0,0.0,C-A,0,1-5,1-2,1-2,11-30,2,2,Completed,2023,16.1,28.1,180.33,114.58,240
+C04-21,C04,False,True,Company records,Cost Control Engineer,Public building,Item-rate,,Punjab,50-200 million,9.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,2,2,Completed,2021,8.7,24.1,168.5,83.33,150
+C04-22,C04,False,True,Company records,Construction Manager,Industrial,Item-rate,Private,Balochistan,50-200 million,8.0,0.0,0.0,0.0,C-A,0,1-5,1-2,0,1-10,3,4,Completed,2019,2.1,11.0,36.73,22.11,95
+C04-23,C04,False,True,Company records,Planning Engineer,Industrial,Item-rate,,Punjab,50-200 million,8.0,0.0,0.0,0.0,C-A,0,1-5,1-2,0,1-10,3,5 - very good,Completed,2021,0.8,8.9,11.52,19.44,72
+C04-24,C04,False,True,Company records,Cost Control Engineer,Public building,Item-rate,,Punjab,< 50 million,7.0,0.0,0.0,0.0,C-A,1-3,1-5,0,1-2,1-10,3,2,Completed,2020,0.8,8.1,16.04,23.81,42
+C05-01,C05,False,True,Company records,Project Manager,Public building,Item-rate,,Punjab,1-5 billion,19.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,3,4,Completed,2023,4.4,24.1,26.99,12.66,3200
+C05-02,C05,False,True,Company records,Project Manager,Residential building,Item-rate,,Punjab,1-5 billion,18.0,0.0,0.0,0.0,C-A,1-3,6-15,1-2,1-2,1-10,3,2,Completed,2020,3.4,23.0,27.97,34.23,2600
+C05-03,C05,False,True,Company records,Planning Engineer,Public building,Item-rate,,Punjab,1-5 billion,16.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,4,2,Completed,2022,5.3,22.9,43.42,34.71,1700
+C05-04,C05,False,True,Company records,Project Manager,Commercial building,Lump-sum,,Islamabad Capital Territory,1-5 billion,14.9,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,3,3,Completed,2021,3.4,21.2,41.76,28.89,1350
+C05-05,C05,False,True,Company records,Senior Site Engineer,Residential building,Item-rate,,Sindh,1-5 billion,14.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,1 - very poor,2,Completed,2022,14.3,30.3,115.93,48.64,1100
+C05-06,C05,False,True,Company records,Contracts Manager,Public building,Item-rate,,Balochistan,500 million - 1 billion,12.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,2,3,Completed,2021,6.2,24.9,107.95,107.26,620
+C05-07,C05,False,True,Company records,Project Manager,Public building,Item-rate,,Khyber Pakhtunkhwa,200-500 million,11.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,2,3,Completed,2020,0.5,12.1,10.15,0.0,410
+C05-08,C05,False,True,Company records,Project Director,Residential building,Item-rate,,Punjab,200-500 million,10.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,0,1-10,3,1 - very poor,Completed,2019,11.5,25.0,149.51,113.46,260
+C05-09,C05,False,True,Company records,Project Manager,Public building,Item-rate,,Sindh,50-200 million,9.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,2,1 - very poor,Completed,2023,10.8,24.1,168.25,103.57,140
+C05-10,C05,False,True,Company records,Construction Manager,Commercial building,Lump-sum,,Punjab,50-200 million,8.0,0.0,0.0,0.0,C-A,1-3,1-5,0,1-2,1-10,3,5 - very good,Completed,2024,0.7,9.3,16.05,21.33,75
+C06-01,C06,False,True,Company records,Project Manager,Highway,Item-rate,,Sindh,> 5 billion,24.9,0.0,0.0,0.0,C-A,1-3,1-5,3-5,1-2,1-10,5 - very good,3,Completed,2022,1.3,26.9,7.91,5.11,9200
+C06-02,C06,False,True,Company records,Project Director,Highway,Item-rate,,Punjab,> 5 billion,24.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,11-30,2,3,Completed,2019,23.3,53.0,120.66,68.58,7400
+C06-03,C06,False,True,Company records,Construction Manager,Highway,Item-rate,,Balochistan,> 5 billion,22.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,5 - very good,2,Completed,2022,7.4,33.3,51.19,20.45,5600
+C06-04,C06,False,True,Company records,Construction Manager,Highway,EPC,,Sindh,1-5 billion,19.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,2,1 - very poor,Completed,2020,18.4,43.9,131.72,102.42,3100
+C06-05,C06,False,True,Company records,Quantity Surveyor,Industrial,Design-build,,Punjab,1-5 billion,20.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,4,3,Completed,2019,4.1,28.4,41.71,19.05,4200
+C06-06,C06,False,True,Company records,Construction Manager,Industrial,EPC,,Sindh,1-5 billion,18.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,2,3,Completed,2019,5.6,24.0,33.39,23.79,2900
+C06-07,C06,False,True,Company records,Cost Control Engineer,Water & sanitation,Item-rate,,Sindh,1-5 billion,17.1,0.0,0.0,0.0,C-A,1-3,6-15,1-2,1-2,1-10,3,1 - very poor,Completed,2019,17.1,37.0,117.15,49.78,2300
+C06-08,C06,False,True,Company records,Senior Site Engineer,Highway,Item-rate,,Khyber Pakhtunkhwa,1-5 billion,20.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,11-30,4,4,Completed,2023,0.8,21.0,4.93,2.63,3800
+C06-09,C06,False,True,Company records,Planning Engineer,Public building,Item-rate,,Punjab,1-5 billion,17.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,5 - very good,4,Completed,2019,3.0,21.2,24.56,15.0,2100
+C06-10,C06,False,True,Company records,Planning Engineer,,Item-rate,,Punjab,1-5 billion,14.9,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,4,2,Completed,2020,3.0,19.3,28.79,19.0,1500
+C06-11,C06,False,True,Company records,Planning Engineer,Highway,Item-rate,,Sindh,1-5 billion,16.1,0.0,0.0,0.0,C-A,1-3,6-15,1-2,1-2,1-10,5 - very good,4,Completed,2023,2.1,20.0,24.34,26.76,1700
+C06-12,C06,False,True,Company records,Planning Engineer,Industrial,Lump-sum,,Sindh,1-5 billion,15.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,2,4,Completed,2020,2.6,20.0,33.48,14.0,1250
+C06-13,C06,False,True,Company records,Project Manager,Industrial,Item-rate,,Sindh,500 million - 1 billion,13.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,3,5 - very good,Completed,2021,1.5,15.1,16.71,14.1,780
+C06-14,C06,False,True,Company records,Planning Engineer,Commercial building,Lump-sum,Private,Punjab,500 million - 1 billion,12.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,0,1-10,3,2,Completed,2023,14.9,28.9,140.82,87.9,620
+C06-15,C06,False,True,Company records,Project Manager,Highway,Item-rate,,Balochistan,1-5 billion,19.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,1 - very poor,1 - very poor,Completed,2019,15.4,41.2,116.96,68.57,3500
+C06-16,C06,False,True,Company records,Contracts Manager,Highway,Item-rate,Donor-funded,Khyber Pakhtunkhwa,1-5 billion,17.0,0.0,0.0,0.0,C-A,1-3,6-15,1-2,1-2,1-10,2,2,Completed,2019,4.4,23.1,36.17,26.36,2200
+C06-17,C06,False,True,Company records,Contracts Manager,Water & sanitation,Item-rate,,Punjab,1-5 billion,15.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,2,3,Completed,2023,16.9,32.1,114.0,46.79,1400
+C06-18,C06,False,True,Company records,Planning Engineer,,Item-rate,Private,Islamabad Capital Territory,1-5 billion,14.0,0.0,0.0,0.0,C-A,1-3,6-15,1-2,1-2,1-10,4,3,Completed,2022,0.2,14.2,1.64,3.64,1100
+C06-19,C06,False,True,Company records,Construction Manager,Industrial,Item-rate,,Punjab,500 million - 1 billion,13.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,5 - very good,4,Completed,2019,2.0,16.2,24.24,15.56,900
+C06-20,C06,False,True,Company records,Planning Engineer,Industrial,Item-rate,Private,Punjab,500 million - 1 billion,13.0,0.0,0.0,0.0,C-A,1-3,6-15,1-2,1-2,1-10,1 - very poor,2,Completed,2023,12.2,27.3,109.57,94.08,760
+C06-21,C06,False,True,Company records,Contracts Manager,Public building,Item-rate,,Punjab,500 million - 1 billion,12.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,5 - very good,4,Completed,2019,2.3,16.1,33.61,22.66,640
+C06-22,C06,False,True,Company records,Project Manager,Industrial,Item-rate,,Punjab,500 million - 1 billion,12.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,3,3,Completed,2019,4.1,17.1,41.8,15.38,520
+C06-23,C06,False,True,Company records,Planning Engineer,Water & sanitation,Item-rate,,Sindh,200-500 million,11.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,4,4,Completed,2021,0.8,12.0,8.96,3.19,470
+C06-24,C06,False,True,Company records,Quantity Surveyor,Commercial building,Lump-sum,Private,Sindh,200-500 million,11.0,0.0,0.0,0.0,C-A,1-3,1-5,0,1-2,1-10,1 - very poor,1 - very poor,Completed,2023,12.0,23.2,110.42,102.63,380
+C06-25,C06,False,True,Company records,Senior Site Engineer,Highway,Item-rate,,Khyber Pakhtunkhwa,200-500 million,10.0,0.0,0.0,0.0,C-A,0,1-5,1-2,0,1-10,3,3,Completed,2021,0.5,11.0,10.53,1.52,330
+C06-26,C06,False,True,Company records,Project Manager,Bridge,Item-rate,,Sindh,200-500 million,10.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,3,4,Completed,2023,2.0,12.2,21.64,29.31,290
+C06-27,C06,False,True,Company records,Contracts Manager,Public building,Item-rate,,Punjab,50-200 million,9.0,0.0,0.0,0.0,C-A,1-3,1-5,1-2,1-2,1-10,3,5 - very good,Completed,2020,2.6,11.9,32.6,34.38,160
+C06-28,C06,False,True,Company records,Senior Site Engineer,Industrial,Item-rate,,Punjab,50-200 million,8.0,0.0,0.0,0.0,C-A,1-3,1-5,0,1-2,1-10,4,3,Completed,2021,1.0,9.1,14.05,36.36,110
+C06-29,C06,False,True,Company records,Project Manager,Highway,Item-rate,,Balochistan,50-200 million,8.0,0.0,0.0,0.0,C-A,0,1-5,0,1-2,1-10,3,3,Completed,2020,1.1,10.1,25.93,16.47,85
+C06-30,C06,False,True,Company records,Construction Manager,Public building,Item-rate,,Punjab,< 50 million,7.0,0.0,0.0,0.0,C-A,1-3,1-5,0,1-2,1-10,3,4,Completed,2024,0.2,7.1,2.36,5.26,38

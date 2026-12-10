@@ -2,6 +2,7 @@
 Command line:
     python -m revive setup                 ingest + train + sample IFC (first run)
     python -m revive ingest [--file X]     raw workbook -> data/processed/projects_clean.csv
+    python -m revive ingest-returns FILE=CODE ...  company return workbooks -> data/processed/company_returns.csv
     python -m revive train [--tune] [--sensitivity]
     python -m revive evaluate --file X     score NEW projects as an external test set
     python -m revive sample-ifc            regenerate the illustrative IFC model
@@ -26,6 +27,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("ingest", help="clean and anonymise the survey workbook")
     p.add_argument("--file")
     p.add_argument("--sheet")
+    p = sub.add_parser("ingest-returns", help="read company return workbooks (risk-only projects)")
+    p.add_argument("files", nargs="+")
     p = sub.add_parser("train", help="train, cross-validate and save models")
     p.add_argument("--tune", action="store_true", help="small grid search on the time model")
     p.add_argument("--no-compare", action="store_true", help="skip RF/SVM/linear comparison")
@@ -63,6 +66,11 @@ def main(argv=None) -> int:
         df, q = ingest(a.file, a.sheet)
         print(f"{q['rows']} rows, {q['rows_with_time_target']} with a time outcome, "
               f"{q['hypothetical_rows']} hypothetical. Unmatched answers: {q['unmatched_answers'] or 'none'}")
+    elif a.cmd == "ingest-returns":
+        from .data import ingest_returns
+        df = ingest_returns(a.files)
+        print(f"{len(df)} projects from {df['source_group'].nunique()} companies, "
+              f"{df['time_overrun_pct'].notna().sum()} with a time outcome")
     elif a.cmd == "train":
         from .modeling import sensitivity, train
         train(compare=not a.no_compare, tune=a.tune)
