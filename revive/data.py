@@ -25,7 +25,7 @@ import pandas as pd
 
 from .config import load_config, path, reports_dir
 from .scheduling import DAYS_PER_MONTH
-from .schema import CAUSE_FAMILY, FIELDS, match_option, norm
+from .schema import CAUSE_FAMILY, FIELD_BY_KEY, FIELDS, match_option, norm, option_labels
 
 CODE_RE = re.compile(r"^\s*([A-Z]\d+[a-z]?(?:_q1|_tot)?)\s*[\u2013\u2014-]")
 GCODE_RE = re.compile(r"\[(G\d+)\b")
@@ -161,12 +161,115 @@ def ingest(file: str | Path | None = None, sheet: str | None = None, save: bool 
 
 def load_clean() -> pd.DataFrame:
     """The cleaned survey table plus, when present, the extra scenario rows
-    (data.extra_scenarios_file). Those rows are always flagged hypothetical:
-    they can train a model but are never scored as real projects."""
-    df = pd.read_csv(path(load_config()["data"]["clean_file"]))
-    extra = load_config()["data"].get("extra_scenarios_file")
+    (data.extra_scenarios_file) and the company returns (data.company_returns_file).
+    Scenario rows are always flagged hypothetical: they can train a model but are
+    never scored as real projects. Company returns are real completed projects
+    without a measured SPI or CPI, flagged risk_only (see read_company_return)."""
+    cfg = load_config()["data"]
+    df = pd.read_csv(path(cfg["clean_file"]))
+    extra = cfg.get("extra_scenarios_file")
     if extra and path(extra).exists():
         more = pd.read_csv(path(extra))
         more["is_hypothetical"], more["source_group"] = True, "SYN"
         df = pd.concat([df, more[~more["project_id"].isin(df["project_id"])]], ignore_index=True)
+    returns = cfg.get("company_returns_file")
+    if returns and path(returns).exists():
+        more = pd.read_csv(path(returns))
+        more["is_hypothetical"], more["risk_only"] = False, True
+        df = pd.concat([df, more[~more["project_id"].isin(df["project_id"])]], ignore_index=True)
+    df["risk_only"] = df["risk_only"].fillna(False).astype(bool) if "risk_only" in df else False
+    return df
+
+
+# ---------------------------------------------------------------------------
+# Company returns: one contractor's portfolio workbook ("<CODE>_Construction_Data_Complete.xlsx",
+# sheets "Survey Data" and "Project Data"), a different layout from the survey form.
+# Their SPI/CPI sheet is back-calculated from the final outcome, so it is never read
+# (outcome leakage). Funding, how the duration was set and value certified are not in
+# the return, and the 1-5 design-completeness rating is a different question from
+# design status at award, so those inputs stay blank rather than being guessed.
+_RET_BANDS = {
+    "variations_q1": ("Variation Orders to 25% Progress (No.)", [0, 3, 6, 10]),
+    "rfis_q1": ("Design Changes / RFIs to 25% Progress (No.)", [0, 5, 15, 30]),
+    "late_payments_q1": ("IPC Paid >30 Days Late (25%)", [0, 2, 5, 10]),
+    "material_events_q1": ("Material Shortage Events (25%)", [0, 2, 5, 10]),
+    "weather_days_q1": ("Working Days Lost to Weather (25%)", [0, 10, 30, 60]),
+}
+_RET_RATINGS = {"labour_q1": "D6 Labour Availability", "subcontractor_q1": "D7 Subcontractor Performance"}
+_RET_TYPE = {"highway / infrastructure": "Highway", "bridge / civil structure": "Bridge",
+             "industrial / infrastructure": "Industrial"}
+_RET_CONTRACT = {"item-rate / sub-contract": "Item-rate", "epc / item-rate": "EPC",
+                 "design-build / lump-sum": "Design-build"}
+_RET_CLIENT = {"private": "Private", "public / donor-funded": "Donor-funded"}   # "Public" alone is ambiguous
+_RET_PLACE = {"rawalpindi": "Punjab", "lahore": "Punjab", "multan": "Punjab", "faisalabad": "Punjab",
+              "karachi": "Sindh", "port qasim, karachi": "Sindh", "quetta": "Balochistan",
+              "peshawar": "Khyber Pakhtunkhwa", "islamabad": "Islamabad Capital Territory"}
+
+
+def _sheet_table(file, sheet: str) -> pd.DataFrame:
+    raw = pd.read_excel(file, sheet, header=None)
+    head = raw.index[raw.astype(str).eq("Project Name & Location").any(axis=1)][0]
+    t = raw.iloc[head + 1:].copy()
+    t.columns = [re.sub(r"\s+", " ", str(c)).strip() for c in raw.iloc[head]]
+    t = t.loc[:, ~pd.Index(t.columns).duplicated()]
+    return t[t["Project Name & Location"].astype(str).str.contains(r"\bProject \d", regex=True)].reset_index(drop=True)
+
+
+def read_company_return(file: str | Path, code: str | None = None) -> pd.DataFrame:
+    """One company return -> rows in the clean-table layout, flagged risk_only."""
+    code = code or Path(file).stem.split("_")[0].split("-")[-1].upper()
+    s, p = _sheet_table(file, "Survey Data"), _sheet_table(file, "Project Data")
+    if list(s["Project Name & Location"]) != list(p["Project Name & Location"]):
+        raise ValueError(f"{file}: Survey Data and Project Data list different projects")
+    f = FIELD_BY_KEY
+    start, due, done = (_to_date(s[c]) for c in ("Project Start (Month-Year)", "Contract Completion Date",
+                                                  "Date of Substantial Completion / Handover"))
+    planned, actual = (due - start).dt.days, (done - start).dt.days
+    place = s["Project Name & Location"].astype(str).str.extract(r"\(([^)]*)\)\s*$", expand=False).str.strip()
+    out = pd.DataFrame({
+        "project_id": [f"{code}-{i + 1:02d}" for i in range(len(s))],
+        "source_group": code, "is_hypothetical": False, "risk_only": True,
+        "info_source": "Company records", "respondent_role": s["Survey Respondent Role"],
+        "project_type": [match_option(f["project_type"], _RET_TYPE.get(norm(v), v)) for v in s["Project Type"]],
+        "contract_type": [match_option(f["contract_type"], _RET_CONTRACT.get(norm(v), v)) for v in p["B2 Contract Type"]],
+        "client_sector": [_RET_CLIENT.get(norm(v)) for v in s["Client Sector"]],
+        "province": [match_option(f["province"], _RET_PLACE.get(norm(v), v)) for v in place],
+        "contract_value": [match_option(f["contract_value"], v) for v in p["B3 Budget Range"]],
+        "planned_months": (planned / DAYS_PER_MONTH).round(1),
+        "floor_area_m2": 0.0, "storeys": 0.0, "length_km": 0.0,
+        "pec_category": [match_option(f["pec_category"], str(v)[:3]) for v in s["PEC Registration Category"]],
+    })
+    for key, (col, edges) in _RET_BANDS.items():
+        labels = option_labels(f[key])
+        out[key] = [labels[int(np.searchsorted(edges, v))] if pd.notna(v) else None for v in _num(s[col])]
+    for key, col in _RET_RATINGS.items():
+        labels = option_labels(f[key])
+        out[key] = [labels[int(round(v)) - 1] if pd.notna(v) else None for v in _num(s[col])]
+    oc, fc = _num(s["Original Contract Cost (PKR M)"]), _num(s["Final Project Cost (PKR M)"])
+    out["status"] = s["Project Status"].astype(str).str.strip()
+    out["award_year"] = _to_date(s["Contract Award (Month-Year)"]).dt.year
+    out["eot_months"] = (_num(s["Total EOT Granted (Days)"]) / DAYS_PER_MONTH).round(1)
+    out["actual_months"] = (actual / DAYS_PER_MONTH).round(1)
+    out["time_overrun_pct"] = ((actual / planned - 1.0) * 100.0).round(2)
+    out["cost_overrun_pct"] = ((fc / oc - 1.0) * 100.0).round(2)
+    out["original_cost_pkr_m"] = oc
+    out.loc[~out["status"].str.lower().eq("completed"), ["time_overrun_pct", "cost_overrun_pct"]] = np.nan
+    return out
+
+
+def ingest_returns(files, save: bool = True) -> pd.DataFrame:
+    """Company returns -> data/processed (data.company_returns_file). Pass FILE=CODE to give
+    the company a neutral code (C04 ...), as the survey data does; the key stays private.
+    Rows that repeat a
+    project already in the clean table (same original cost, cost overrun, planned and
+    actual months)
+    are dropped."""
+    parts = [str(f).rsplit("=", 1) if "=" in str(f) else (f, None) for f in files]
+    df = pd.concat([read_company_return(f, code) for f, code in parts], ignore_index=True)
+    known = pd.read_csv(path(load_config()["data"]["clean_file"]))
+    key = ["original_cost_pkr_m", "cost_overrun_pct", "planned_months", "actual_months"]
+    seen = set(map(tuple, known[key].round(1).itertuples(index=False)))
+    df = df[[tuple(r) not in seen for r in df[key].round(1).itertuples(index=False)]].reset_index(drop=True)
+    if save:
+        df.to_csv(path(load_config()["data"]["company_returns_file"]), index=False)
     return df

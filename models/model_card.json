@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-11-14T10:10:39+00:00",
+  "trained_at": "2026-12-10T06:43:04+00:00",
   "training_scope": {
     "include_ongoing": false,
     "include_hypothetical": false
@@ -52,7 +52,42 @@
       "C02",
       "C03",
       "EXT"
-    ]
+    ],
+    "risk_only": {
+      "n_projects": 64,
+      "by_source": {
+        "C06": 30,
+        "C04": 24,
+        "C05": 10
+      },
+      "hypothetical": 0,
+      "by_status": {
+        "Completed": 64
+      },
+      "by_type": {
+        "Highway": 18,
+        "Public building": 14,
+        "Industrial": 12,
+        "Water & sanitation": 5,
+        "Commercial building": 5,
+        "Bridge": 4,
+        "Unknown": 3,
+        "Residential building": 3
+      },
+      "time_overrun_pct": {
+        "mean": 61.1,
+        "50%": 33.5,
+        "min": 0.4,
+        "max": 180.3
+      },
+      "cost_overrun_pct": {
+        "mean": 38.6,
+        "50%": 25.8,
+        "min": 0.0,
+        "max": 119.3
+      },
+      "note": "Real completed projects from company returns without a measured SPI or CPI (their SPI/CPI sheet is back-calculated from the outcome and is never read). They train and are scored only in the high-risk classifier; the time and cost forecasts and the no-progress-report model use the projects above."
+    }
   },
   "high_risk_threshold_pct": 40,
   "model": "forest",
@@ -73,7 +108,7 @@
   "versions": {
     "python": "3.13.18",
     "xgboost": "3.4.1",
-    "scikit-learn": "1.9.1",
+    "scikit-learn": "1.10.0",
     "shap": "0.54.1"
   },
   "gates": {
@@ -116,27 +151,43 @@
       },
       "high_risk": {
         "auc": {
-          "mean": 0.875,
-          "std": 0.006
+          "mean": 0.87,
+          "std": 0.004
         },
         "f1": {
-          "mean": 0.709,
-          "std": 0.02
+          "mean": 0.686,
+          "std": 0.016
         },
         "accuracy": {
-          "mean": 0.848,
-          "std": 0.015
+          "mean": 0.784,
+          "std": 0.007
         },
         "precision": {
-          "mean": 0.828,
-          "std": 0.077
+          "mean": 0.731,
+          "std": 0.012
         },
         "recall": {
-          "mean": 0.625,
-          "std": 0.034
+          "mean": 0.648,
+          "std": 0.032
         },
-        "positives": 24,
-        "majority_class_accuracy": 0.704
+        "n_projects": 145,
+        "positives": 53,
+        "majority_class_accuracy": 0.634,
+        "by_subset": {
+          "note": "Out-of-fold AUC pooled over repeats, by subset; 'without' = the classifier trained on the measured-progress projects alone.",
+          "measured_progress": {
+            "n": 81,
+            "auc": 0.883,
+            "loco_auc": 0.871,
+            "auc_without": 0.877,
+            "loco_auc_without": 0.887
+          },
+          "risk_only": {
+            "n": 64,
+            "auc": 0.827,
+            "loco_auc": 0.755
+          }
+        }
       },
       "leave_company_out": {
         "time_overrun": {
@@ -144,7 +195,7 @@
           "rmse": 11.977,
           "r2": 0.641
         },
-        "high_risk_auc": 0.887,
+        "high_risk_auc": 0.837,
         "spi_only_linear": {
           "mae": 6.504,
           "rmse": 10.243,
@@ -303,27 +354,43 @@
       },
       "high_risk": {
         "auc": {
-          "mean": 0.916,
-          "std": 0.006
+          "mean": 0.901,
+          "std": 0.005
         },
         "f1": {
-          "mean": 0.78,
-          "std": 0.03
+          "mean": 0.704,
+          "std": 0.003
         },
         "accuracy": {
-          "mean": 0.881,
-          "std": 0.021
-        },
-        "precision": {
-          "mean": 0.871,
-          "std": 0.072
-        },
-        "recall": {
-          "mean": 0.708,
+          "mean": 0.793,
           "std": 0.0
         },
-        "positives": 24,
-        "majority_class_accuracy": 0.704
+        "precision": {
+          "mean": 0.738,
+          "std": 0.005
+        },
+        "recall": {
+          "mean": 0.673,
+          "std": 0.009
+        },
+        "n_projects": 145,
+        "positives": 53,
+        "majority_class_accuracy": 0.634,
+        "by_subset": {
+          "note": "Out-of-fold AUC pooled over repeats, by subset; 'without' = the classifier trained on the measured-progress projects alone.",
+          "measured_progress": {
+            "n": 81,
+            "auc": 0.936,
+            "loco_auc": 0.92,
+            "auc_without": 0.916,
+            "loco_auc_without": 0.896
+          },
+          "risk_only": {
+            "n": 64,
+            "auc": 0.815,
+            "loco_auc": 0.802
+          }
+        }
       },
       "leave_company_out": {
         "time_overrun": {
@@ -331,7 +398,7 @@
           "rmse": 10.313,
           "r2": 0.734
         },
-        "high_risk_auc": 0.896,
+        "high_risk_auc": 0.881,
         "spi_only_linear": {
           "mae": 3.758,
           "rmse": 7.597,
@@ -469,11 +536,11 @@
       "model": "Random Forest, blended training rows (production)",
       "time_MAE": 4.3,
       "time_R2": 0.917,
-      "risk_AUC": 0.875,
-      "risk_F1": 0.709,
+      "risk_AUC": 0.87,
+      "risk_F1": 0.686,
       "loco_time_MAE": 6.07,
       "loco_time_R2": 0.641,
-      "loco_risk_AUC": 0.887
+      "loco_risk_AUC": 0.837
     },
     {
       "gate": "G25",
@@ -568,11 +635,11 @@
       "model": "Random Forest, blended training rows (production)",
       "time_MAE": 3.6,
       "time_R2": 0.935,
-      "risk_AUC": 0.916,
-      "risk_F1": 0.78,
+      "risk_AUC": 0.901,
+      "risk_F1": 0.704,
       "loco_time_MAE": 5.16,
       "loco_time_R2": 0.734,
-      "loco_risk_AUC": 0.896
+      "loco_risk_AUC": 0.881
     },
     {
       "gate": "G50",
@@ -652,5 +719,5 @@
       "loco_risk_AUC": 0.901
     }
   ],
-  "training_seconds": 96.8
+  "training_seconds": 79.4
 }

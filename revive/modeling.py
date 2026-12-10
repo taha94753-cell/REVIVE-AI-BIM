@@ -311,8 +311,15 @@ def global_explanation(model, X: pd.DataFrame, df: pd.DataFrame, top: int = 12) 
 def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dict:
     cfg = load_config()
     tcfg = cfg["training"]
-    df = training_frame()
+    df_all = training_frame()
+    # Company returns without a measured SPI/CPI (data.company_returns_file) train and
+    # are scored only in the high-risk classifier; every other model uses the rest.
+    risk_only = df_all["risk_only"].fillna(False).astype(bool).to_numpy() if "risk_only" in df_all \
+        else np.zeros(len(df_all), bool)
+    df = df_all[~risk_only].reset_index(drop=True)
     T = targets(df)
+    T_risk = targets(df_all)["risk"]
+    groups_all = company_groups(df_all)
     aug = augmentation_frame()
     Ta = targets(aug) if len(aug) else None
     seed, folds, reps = tcfg["random_state"], tcfg["cv_folds"], tcfg["cv_repeats"]
@@ -340,8 +347,16 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
     }
     groups = company_groups(df)
     card["dataset"]["companies"] = sorted(set(groups.tolist()))
-    oof_rows = pd.DataFrame({"project_id": df["project_id"], "actual_time_overrun_pct": df["time_overrun_pct"],
-                             "actual_cost_overrun_pct": df["cost_overrun_pct"]})
+    if risk_only.any():
+        card["dataset"]["risk_only"] = {
+            **_dataset_summary(df_all[risk_only]),
+            "note": "Real completed projects from company returns without a measured SPI or CPI (their SPI/CPI "
+                    "sheet is back-calculated from the outcome and is never read). They train and are scored "
+                    "only in the high-risk classifier; the time and cost forecasts and the no-progress-report "
+                    "model use the projects above."}
+    oof_rows = pd.DataFrame({"project_id": df_all["project_id"], "actual_time_overrun_pct": df_all["time_overrun_pct"],
+                             "actual_cost_overrun_pct": df_all["cost_overrun_pct"]})
+    keep = ~risk_only
     comparison = []
 
     for gate, gcfg in cfg["gates"].items():
@@ -375,13 +390,33 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         cres = yc.to_numpy() - oof_cost_part
         c_lo, c_hi = np.quantile(cres, [0.10, 0.90])
 
-        # ---- high-risk classifier ---------------------------------------
-        m_risk, oof_prob = _cv_classification(lambda: _clf(), X, T["risk"], reps, folds, seed, extra=ex_r)
-        majority = max(T["risk"].mean(), 1 - T["risk"].mean())
+        # ---- high-risk classifier (also learns from the risk-only projects) --
+        Xr = encode(df_all, gate)
+        m_risk, oof_prob = _cv_classification(lambda: _clf(), Xr, T_risk, reps, folds, seed, extra=ex_r)
+        majority = max(T_risk.mean(), 1 - T_risk.mean())
 
         # ---- leave-one-company-out (does it work for an unseen contractor?) --
         loco_time, _ = _cv_regression(lambda: _reg(reg_params), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=blend)
-        loco_risk, _ = _cv_classification(lambda: _clf(), X, T["risk"], 1, folds, seed, groups=groups, extra=ex_r)
+        loco_risk, loco_prob = _cv_classification(lambda: _clf(), Xr, T_risk, 1, folds, seed, groups=groups_all, extra=ex_r)
+        risk_split = None
+        if risk_only.any():
+            # the same classifier without the risk-only projects, scored on the same projects
+            _, base_prob = _cv_classification(lambda: _clf(), X, T["risk"], reps, folds, seed, extra=ex_r)
+            _, base_loco = _cv_classification(lambda: _clf(), X, T["risk"], 1, folds, seed, groups=groups, extra=ex_r)
+            rv = T_risk.to_numpy()
+
+            def _auc(y, p):
+                return round(float(roc_auc_score(y, p)), 3) if len(set(y)) > 1 else None
+            risk_split = {
+                "note": "Out-of-fold AUC pooled over repeats, by subset; 'without' = the classifier trained on the "
+                        "measured-progress projects alone.",
+                "measured_progress": {"n": int(keep.sum()), "auc": _auc(rv[keep], oof_prob[keep]),
+                                      "loco_auc": _auc(rv[keep], loco_prob[keep]),
+                                      "auc_without": _auc(T["risk"], base_prob),
+                                      "loco_auc_without": _auc(T["risk"], base_loco)},
+                "risk_only": {"n": int(risk_only.sum()), "auc": _auc(rv[risk_only], oof_prob[risk_only]),
+                              "loco_auc": _auc(rv[risk_only], loco_prob[risk_only])},
+            }
         spi_cols = [c for c in X.columns if c.startswith("spi_")]
         if not spi_cols:   # feature_set: all without EVM never happens, but stay safe
             spi_cols = list(X.columns[:1])
@@ -410,7 +445,7 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
             Xft, yft = blend_rows(Xft, yft, seed)
         final_time = _reg(reg_params).fit(Xft, yft)
         final_cost = _reg().fit(*_with_extra(Xc, yc, ex_c))
-        final_risk = _clf().fit(*_with_extra(X, T["risk"], ex_r))
+        final_risk = _clf().fit(*_with_extra(Xr, T_risk, ex_r))
         final_time.save_model(gdir / "time.json")
         final_cost.save_model(gdir / "cost.json")
         final_risk.save_model(gdir / "risk.json")
@@ -432,8 +467,9 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
             "time_overrun": {**_round(m_time), "baseline_median_mae": round(float(base_mae), 2),
                              "interval_80pct_residuals": [round(float(q_lo), 2), round(float(q_hi), 2)]},
             "cost_overrun": _round(m_cost),
-            "high_risk": {**_round(m_risk), "positives": int(T["risk"].sum()),
-                          "majority_class_accuracy": round(float(majority), 3)},
+            "high_risk": {**_round(m_risk), "n_projects": int(len(Xr)), "positives": int(T_risk.sum()),
+                          "majority_class_accuracy": round(float(majority), 3),
+                          **({"by_subset": risk_split} if risk_split else {})},
             "leave_company_out": {
                 "time_overrun": {k: round(v["mean"], 3) for k, v in loco_time.items()},
                 "high_risk_auc": round(loco_risk["auc"]["mean"], 3),
@@ -451,8 +487,9 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
             },
             "top_drivers": glob["ranking"][:8],
         }
-        oof_rows[f"{gate}_time"] = oof_time.round(2)
-        oof_rows[f"{gate}_cost"] = np.round(oof_cost, 2)
+        for col, vals in ((f"{gate}_time", oof_time.round(2)), (f"{gate}_cost", np.round(oof_cost, 2))):
+            oof_rows[col] = np.nan
+            oof_rows.loc[keep, col] = vals
         oof_rows[f"{gate}_prob"] = oof_prob.round(4)
 
         # ---- model comparison (for the report) --------------------------
@@ -619,7 +656,7 @@ def sensitivity(verbose: bool = True) -> pd.DataFrame:
     and 'is the model just reading SPI?'."""
     tcfg = load_config()["training"]
     base = load_clean()
-    base = base[base["time_overrun_pct"].notna()]
+    base = base[base["time_overrun_pct"].notna() & ~base["risk_only"]]
     scopes = {
         "Real completed projects (production)": dict(ongoing=False, hyp=False, evm=True),
         "Real projects incl. ongoing": dict(ongoing=True, hyp=False, evm=True),

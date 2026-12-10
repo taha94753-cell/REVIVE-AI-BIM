@@ -10,7 +10,7 @@ The backend is FastAPI; the frontend is plain HTML/CSS/JS with vendored Three.js
 ## Commands
 - Setup: `pip install -r requirements-dev.txt && python -m revive setup`
 - Run: `python -m revive serve --reload` then open http://localhost:8000 (API docs at /docs)
-- Test: `python -m pytest -q` (must stay green; 134 tests)
+- Test: `python -m pytest -q` (must stay green; 135 tests)
 - Security scan: `bandit -r revive` (must report no issues)
 - Retrain: `python -m revive train --sensitivity`
 - External test: `python -m revive evaluate --file <xlsx>`
@@ -45,6 +45,7 @@ Contract records (`registers.py`): the variations register and delay events live
 4d. **Blank SPI switches to the no-progress-report model** (`*_noevm.json`, a random forest without SPI or CPI; `mode` in the prediction). Quote its own scores from `no_progress_report` in the model card, never the standard model's.
 4e. **Blended rows are made inside the training fold only** (`blend_rows`, `training.blend`). Never blend before splitting, and never quote a blended model's random-fold score without its unseen-company score.
 4f. **Models are stored as JSON, never pickled.** The forest is saved as tree arrays (`revive-forest-1`). Its contributions are path-dependent TreeSHAP values computed by `shap` from those arrays.
+4g. **Company returns are risk-only.** The 64 company-return projects (C04-C06) (`data/processed/company_returns.csv`, `risk_only`) have no measured SPI/CPI (their SPI/CPI sheet is back-calculated from the outcome: never read it). They train and are scored only in the high-risk classifier; never let them into the time/cost forecasts, the no-progress-report model or the applicability reference. See docs/DATA_NOTES.md (December 2026).
 4a. **Report leave-one-company-out next to random-fold scores.** The model card has both; quote the unseen-company figure when asked whether it generalises. Keep the SPI-only baseline in the comparison.
 4b. **Keep the form short.** A new model input must beat the current core set under leave-one-company-out before it joins `CORE_KEYS`, and needs a direction in `CORE_DIRECTION`.
 5. **Never commit `data/raw/`.** It contains a private company/project key and an e-mail address.

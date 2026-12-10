@@ -135,7 +135,9 @@ class Predictor:
         if d.empty or "is_hypothetical" not in d:
             cache[gate] = None
             return None
-        real = d[(~d["is_hypothetical"].astype(bool)) & (d.get("status", "Completed") == "Completed")]
+        # the projects the forecasts learned from (risk-only company returns train the classifier alone)
+        real = d[(~d["is_hypothetical"].astype(bool)) & (d.get("status", "Completed") == "Completed")
+                 & ~d.get("risk_only", pd.Series(False, index=d.index)).astype(bool)]
         R = encode(real, gate)
         mu, sd = R.mean(), R.std().replace(0, 1.0).fillna(1.0)
         Z = ((R - mu) / sd).to_numpy(dtype=float)
@@ -277,7 +279,8 @@ class Predictor:
                 # seen by the model; a hypothetical row may have been (see "seen_in_fit" below).
                 X = encode_one({f["key"]: r.get(f["key"]) for f in FIELDS}, gate)
                 pred = _safe(float(self.gates[gate]["time"].predict(X)[0]))
-                prob = _safe(float(self.gates[gate]["risk"].predict_proba(X)[0, 1]))
+                if prob is None:     # risk-only projects keep their out-of-fold probability
+                    prob = _safe(float(self.gates[gate]["risk"].predict_proba(X)[0, 1]))
             rows.append({
                 "project_id": r["project_id"], "project_type": r.get("project_type"),
                 "province": r.get("province"), "contract_value": r.get("contract_value"),

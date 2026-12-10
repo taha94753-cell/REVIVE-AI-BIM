@@ -21,6 +21,12 @@ data:
   # Scenario rows whose origin could not be verified (added November 2026).
   # Always loaded as hypothetical: they train, they are never scored.
   extra_scenarios_file: data/processed/scenarios_extra.csv
+  # Real completed projects from three contractors' company returns (C04-C06, December
+  # 2026, `python -m revive ingest-returns FILE=CODE ...`). They have no measured SPI or CPI (the
+  # returns' SPI/CPI sheet is back-calculated from the outcome and is never read), so
+  # they train and are scored only in the high-risk classifier (risk_only), never in
+  # the time or cost forecasts or the no-progress-report model.
+  company_returns_file: data/processed/company_returns.csv
   database: data/app.db
 
 training:

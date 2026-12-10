@@ -610,7 +610,8 @@ def get_insights(user: User):
         clip = load_config()["training"]["time_overrun_clip_pct"]
         out["oof"] = {g: [{"actual": min(r["actual_time_overrun_pct"], clip), "predicted": r[f"{g}_time"],
                            "status": r["status"], "hypothetical": bool(r["is_hypothetical"])}
-                          for _, r in oof.iterrows() if not math.isnan(r["actual_time_overrun_pct"])]
+                          for _, r in oof.iterrows()
+                          if not (math.isnan(r["actual_time_overrun_pct"]) or math.isnan(r[f"{g}_time"]))]
                       for g in P.gates}
     return ok(out)
 

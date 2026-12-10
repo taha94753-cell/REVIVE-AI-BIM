@@ -167,3 +167,24 @@ def test_production_forecast_parts_add_up():
     out = p.predict(p.inputs_for(p.dataset["project_id"].iloc[0]))
     total = out["explanation"]["base_value"] + sum(c["shap"] for c in out["explanation"]["contributions"])
     assert out["mode"] == "standard" and abs(total - out["time_overrun_pct"]) < 0.5 and out["actions"] is not None
+
+
+def test_company_returns_train_only_the_high_risk_classifier():
+    """Company returns have no measured SPI/CPI: they must never carry one, never be
+    hypothetical, and never enter the time or cost forecasts (risk classifier only)."""
+    from revive.data import load_clean
+    df = load_clean()
+    ret = df[df["risk_only"]]
+    if ret.empty:
+        return
+    assert not ret["is_hypothetical"].any()
+    assert ret[["spi_25", "spi_50", "cpi_25", "cpi_50"]].isna().all().all()
+    card = json.loads((models_dir() / "model_card.json").read_text())
+    real = df[~df["risk_only"] & ~df["is_hypothetical"].astype(bool) & df["status"].eq("Completed")]
+    assert card["dataset"]["n_projects"] == len(real)
+    assert card["dataset"]["risk_only"]["n_projects"] == len(ret)
+    meta = json.loads((models_dir() / "G25" / "meta.json").read_text())
+    assert meta["n_train"] == len(real)
+    oof = pd.read_csv(models_dir() / "oof_predictions.csv").set_index("project_id")
+    assert oof.loc[ret["project_id"], "G25_time"].isna().all()
+    assert oof.loc[ret["project_id"], "G25_prob"].notna().all()
