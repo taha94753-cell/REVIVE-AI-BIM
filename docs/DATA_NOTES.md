@@ -322,8 +322,8 @@ programme.
 ### Data provenance (the team fills this in before submission)
 
 What the repository shows: 81 completed projects with a time outcome (C01 26, C02 24, C03 24, external
-and uncoded 7); 77 augmented records (32 SYN, 45 SCN with no verifiable source) that train and are never
-scored; 64 company-return projects used only by the high-risk classifier.
+and uncoded 7); 77 augmented records (32 SYN, 45 SCN with no verifiable source), of which the 68 with a time
+outcome train and none is ever scored; 64 company-return projects used only by the high-risk classifier.
 
 To be written by the project team:
 - [ ] How respondents were reached, when the survey ran, and the response rate.
