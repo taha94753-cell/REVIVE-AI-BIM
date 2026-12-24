@@ -297,3 +297,39 @@ first test; taking the widest company gave 83% and 90% but ranges of 40 to 46 po
 use. Limits: four company groups, so one company moves the figures; the external group stays well
 below 80%; and the cost range fails for C01, so treat the cost range as indicative. The Monte Carlo
 now draws the same errors, so the chance of finishing on time changes a little for every project.
+
+### Uncertainty of the scores (95% bootstrap intervals)
+
+Percentile bootstrap: 2,000 resamples of the scored projects, out-of-fold predictions kept, no
+refitting (`confidence_intervals_95` in the model card). High-risk AUC is on the 81 projects.
+
+| | 25% random folds | 25% unseen company | 50% random folds | 50% unseen company |
+|---|---|---|---|---|
+| Time, MAE | 4.50 [3.66, 5.12] | 6.22 [4.96, 7.72] | 3.11 [2.47, 3.63] | 4.17 [3.10, 5.46] |
+| Time, R² | 0.92 [0.62, 0.96] | 0.80 [0.42, 0.86] | 0.95 [0.80, 0.98] | 0.88 [0.71, 0.91] |
+| SPI line, R² | 0.75 [0.33, 0.82] | 0.74 [0.31, 0.80] | 0.87 [0.83, 0.90] | 0.86 [0.81, 0.89] |
+| Cost, R² | 0.53 [0.29, 0.69] | 0.06 [-0.53, 0.37] | 0.75 [0.61, 0.85] | 0.57 [0.28, 0.72] |
+| High-risk AUC | 0.88 [0.79, 0.96] | 0.87 [0.78, 0.95] | 0.94 [0.88, 0.98] | 0.92 [0.85, 0.97] |
+
+The intervals of the model and the SPI line overlap, so the gain over SPI alone is suggestive, not
+proven. The intervals cover which projects were sampled, not which companies: with four company
+groups the real uncertainty for a new contractor is larger.
+
+**Sensitivity to SPI.** At 25% a change of 0.01 in SPI moves the line's forecast by 7.3 points. An SPI
+error of 0.01 is therefore larger than the model's average error, so SPI must come from an updated
+programme.
+
+### Data provenance (the team fills this in before submission)
+
+What the repository shows: 81 completed projects with a time outcome (C01 26, C02 24, C03 24, external
+and uncoded 7); 77 augmented records (32 SYN, 45 SCN with no verifiable source) that train and are never
+scored; 64 company-return projects used only by the high-risk classifier.
+
+To be written by the project team:
+- [ ] How respondents were reached, when the survey ran, and the response rate.
+- [ ] How SPI at 25% and 50% was obtained for each project (progress report, P6 update or recalled), and
+      whether anyone checked it against a document.
+- [ ] Why cost overruns fall in a narrow band.
+- [ ] How the 32 SYN scenarios were built, by whom, and why they are kept.
+- [ ] Where the 45 SCN rows came from, or a statement that the source is unknown.
+- [ ] Ethics: consent wording, anonymisation, and who holds the private key sheet.

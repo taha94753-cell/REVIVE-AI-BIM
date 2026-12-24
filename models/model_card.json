@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-12-24T06:36:00+00:00",
+  "trained_at": "2026-12-24T06:56:58+00:00",
   "training_scope": {
     "include_ongoing": false,
     "include_hypothetical": false
@@ -309,6 +309,83 @@
           "model_unseen_company": 0.854
         },
         "note": "The formula has nothing to train, so it is the same with random folds and with a company left out. ranking_auc: how well each forecast orders projects above the high-risk threshold; 0.5 is chance."
+      },
+      "confidence_intervals_95": {
+        "method": "Percentile bootstrap, 2000 resamples of the scored projects, out-of-fold predictions; 95% interval. High-risk on the projects with measured progress.",
+        "time_overrun": {
+          "mae": [
+            3.659,
+            5.117
+          ],
+          "r2": [
+            0.616,
+            0.964
+          ]
+        },
+        "cost_overrun": {
+          "mae": [
+            3.016,
+            4.209
+          ],
+          "r2": [
+            0.293,
+            0.685
+          ]
+        },
+        "high_risk": {
+          "auc": [
+            0.79,
+            0.956
+          ]
+        },
+        "spi_only_linear": {
+          "mae": [
+            4.85,
+            8.178
+          ],
+          "r2": [
+            0.331,
+            0.821
+          ]
+        },
+        "leave_company_out": {
+          "time_overrun": {
+            "mae": [
+              4.956,
+              7.719
+            ],
+            "r2": [
+              0.423,
+              0.86
+            ]
+          },
+          "cost_overrun": {
+            "mae": [
+              5.01,
+              6.376
+            ],
+            "r2": [
+              -0.531,
+              0.365
+            ]
+          },
+          "high_risk": {
+            "auc": [
+              0.778,
+              0.945
+            ]
+          },
+          "spi_only_linear": {
+            "mae": [
+              4.91,
+              8.406
+            ],
+            "r2": [
+              0.309,
+              0.804
+            ]
+          }
+        }
       },
       "spi_only_linear": {
         "mae": 6.376,
@@ -669,6 +746,83 @@
           "model_unseen_company": 0.955
         },
         "note": "The formula has nothing to train, so it is the same with random folds and with a company left out. ranking_auc: how well each forecast orders projects above the high-risk threshold; 0.5 is chance."
+      },
+      "confidence_intervals_95": {
+        "method": "Percentile bootstrap, 2000 resamples of the scored projects, out-of-fold predictions; 95% interval. High-risk on the projects with measured progress.",
+        "time_overrun": {
+          "mae": [
+            2.466,
+            3.629
+          ],
+          "r2": [
+            0.804,
+            0.979
+          ]
+        },
+        "cost_overrun": {
+          "mae": [
+            2.122,
+            3.013
+          ],
+          "r2": [
+            0.607,
+            0.848
+          ]
+        },
+        "high_risk": {
+          "auc": [
+            0.877,
+            0.981
+          ]
+        },
+        "spi_only_linear": {
+          "mae": [
+            2.489,
+            5.189
+          ],
+          "r2": [
+            0.833,
+            0.899
+          ]
+        },
+        "leave_company_out": {
+          "time_overrun": {
+            "mae": [
+              3.102,
+              5.455
+            ],
+            "r2": [
+              0.709,
+              0.91
+            ]
+          },
+          "cost_overrun": {
+            "mae": [
+              3.024,
+              4.16
+            ],
+            "r2": [
+              0.281,
+              0.718
+            ]
+          },
+          "high_risk": {
+            "auc": [
+              0.85,
+              0.973
+            ]
+          },
+          "spi_only_linear": {
+            "mae": [
+              2.532,
+              5.429
+            ],
+            "r2": [
+              0.81,
+              0.889
+            ]
+          }
+        }
       },
       "spi_only_linear": {
         "mae": 3.638,
@@ -1078,5 +1232,5 @@
       "loco_risk_AUC": 0.901
     }
   ],
-  "training_seconds": 197.0
+  "training_seconds": 202.9
 }

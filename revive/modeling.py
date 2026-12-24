@@ -308,6 +308,23 @@ def _summarise(per_rep: list[dict]) -> dict:
             for k in keys}
 
 
+def bootstrap_ci(y, pred, kind: str, n_boot: int = 2000, seed: int = 0, level: float = 0.95) -> dict:
+    """Percentile bootstrap over projects of out-of-fold predictions (no refitting): how much a
+    score depends on which projects happened to be in the sample."""
+    y, pred = np.asarray(y, float), np.asarray(pred, float)
+    rng = np.random.default_rng(seed)
+    stats = {"mae": [], "r2": []} if kind == "reg" else {"auc": []}
+    for _ in range(n_boot):
+        i = rng.integers(0, len(y), len(y))
+        if kind == "reg":
+            stats["mae"].append(mean_absolute_error(y[i], pred[i]))
+            stats["r2"].append(r2_score(y[i], pred[i]))
+        elif len(np.unique(y[i])) == 2:
+            stats["auc"].append(roc_auc_score(y[i], pred[i]))
+    q = [(1 - level) / 2, (1 + level) / 2]
+    return {k: [round(float(v), 3) for v in np.quantile(vals, q)] for k, vals in stats.items()}
+
+
 def tune_regressor(X, y, seed) -> dict:
     """Small, transparent grid search on CV MAE (run with --tune; XGBoost only)."""
     if model_kind() != "xgboost":
@@ -460,11 +477,11 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         new_cost = _new_company_range(lambda: _reg(), Xc, yc, groups[cmask], seed, loco_cost_oof, (c_lo, c_hi), extra=ex_c)
         loco_risk, loco_prob = _cv_classification(lambda: _clf(), Xr, T_risk, 1, folds, seed, groups=groups_all, extra=ex_r)
         risk_split = None
+        rv = T_risk.to_numpy()
         if risk_only.any():
             # the same classifier without the risk-only projects, scored on the same projects
             _, base_prob = _cv_classification(lambda: _clf(), X, T["risk"], reps, folds, seed, extra=ex_r)
             _, base_loco = _cv_classification(lambda: _clf(), X, T["risk"], 1, folds, seed, groups=groups, extra=ex_r)
-            rv = T_risk.to_numpy()
 
             def _auc(y, p):
                 return round(float(roc_auc_score(y, p)), 3) if len(set(y)) > 1 else None
@@ -481,8 +498,20 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         spi_cols = [c for c in X.columns if c.startswith("spi_")]
         if not spi_cols:   # feature_set: all without EVM never happens, but stay safe
             spi_cols = list(X.columns[:1])
-        spi_rand, _ = _cv_regression(lambda: LinearModel("reg", signs=_signs()), X[spi_cols], T["time"], reps, folds, seed, extra=ex_t)
-        spi_loco, _ = _cv_regression(lambda: LinearModel("reg", signs=_signs()), X[spi_cols], T["time"], 1, folds, seed, groups=groups, extra=ex_t)
+        spi_rand, spi_oof = _cv_regression(lambda: LinearModel("reg", signs=_signs()), X[spi_cols], T["time"], reps, folds, seed, extra=ex_t)
+        spi_loco, spi_loco_oof = _cv_regression(lambda: LinearModel("reg", signs=_signs()), X[spi_cols], T["time"], 1, folds, seed, groups=groups, extra=ex_t)
+
+        # ---- 95% bootstrap intervals (projects resampled, out-of-fold predictions kept) ----
+        ci = {"method": "Percentile bootstrap, 2000 resamples of the scored projects, out-of-fold predictions; "
+                        "95% interval. High-risk on the projects with measured progress.",
+              "time_overrun": bootstrap_ci(T["time"], oof_time, "reg", seed=seed),
+              "cost_overrun": bootstrap_ci(yc, oof_cost_part, "reg", seed=seed),
+              "high_risk": bootstrap_ci(rv[keep], oof_prob[keep], "clf", seed=seed),
+              "spi_only_linear": bootstrap_ci(T["time"], spi_oof, "reg", seed=seed),
+              "leave_company_out": {"time_overrun": bootstrap_ci(T["time"], loco_time_oof, "reg", seed=seed),
+                                    "cost_overrun": bootstrap_ci(yc, loco_cost_oof, "reg", seed=seed),
+                                    "high_risk": bootstrap_ci(rv[keep], loco_prob[keep], "clf", seed=seed),
+                                    "spi_only_linear": bootstrap_ci(T["time"], spi_loco_oof, "reg", seed=seed)}}
 
         # ---- the standard earned value formula: nothing is trained ------
         ev_col = [f"spi_{gate[1:]}"]
@@ -563,6 +592,7 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
                 "cost_range": _new_company_card(new_cost),
             },
             "earned_value_formula": ev_report,
+            "confidence_intervals_95": ci,
             "spi_only_linear": {k: round(v["mean"], 3) for k, v in spi_rand.items()},
             "no_progress_report": {
                 "model": "random forest without SPI or CPI",
