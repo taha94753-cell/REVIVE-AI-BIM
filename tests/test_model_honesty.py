@@ -207,3 +207,23 @@ def test_company_returns_train_only_the_high_risk_classifier():
     oof = pd.read_csv(models_dir() / "oof_predictions.csv").set_index("project_id")
     assert oof.loc[ret["project_id"], "G25_time"].isna().all()
     assert oof.loc[ret["project_id"], "G25_prob"].notna().all()
+
+
+def test_model_card_has_bootstrap_intervals_around_its_scores():
+    card = json.loads((models_dir() / "model_card.json").read_text())
+    for g in card["gates"].values():
+        ci = g["confidence_intervals_95"]
+        for scores, bands in ((g, ci), (g["leave_company_out"], ci["leave_company_out"])):
+            r2 = scores["time_overrun"]["r2"]
+            r2 = r2["mean"] if isinstance(r2, dict) else r2
+            lo, hi = bands["time_overrun"]["r2"]
+            assert lo <= r2 <= hi + 0.02
+            assert "spi_only_linear" in bands
+
+
+def test_landing_page_counts_the_augmented_and_risk_only_rows():
+    from revive.server import public_overview
+    body = json.loads(public_overview().body) if hasattr(public_overview(), "body") else public_overview()
+    card = json.loads((models_dir() / "model_card.json").read_text())
+    assert body["trained_on_hypothetical"] == card["augmentation"]["hypothetical_rows_in_training"] > 0
+    assert body["risk_only"] == card["dataset"]["risk_only"]["n_projects"]
