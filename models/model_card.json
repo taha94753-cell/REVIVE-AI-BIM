@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-12-10T06:53:31+00:00",
+  "trained_at": "2026-12-24T06:36:00+00:00",
   "training_scope": {
     "include_ongoing": false,
     "include_hypothetical": false
@@ -119,12 +119,12 @@
       "n_encoded_columns": 10,
       "time_overrun": {
         "mae": {
-          "mean": 4.498,
-          "std": 0.122
+          "mean": 4.497,
+          "std": 0.121
         },
         "rmse": {
-          "mean": 5.631,
-          "std": 0.101
+          "mean": 5.626,
+          "std": 0.102
         },
         "r2": {
           "mean": 0.921,
@@ -192,8 +192,8 @@
       },
       "leave_company_out": {
         "time_overrun": {
-          "mae": 6.224,
-          "rmse": 8.873,
+          "mae": 6.223,
+          "rmse": 8.877,
           "r2": 0.803
         },
         "cost_overrun": {
@@ -206,7 +206,109 @@
           "mae": 6.504,
           "rmse": 10.243,
           "r2": 0.738
+        },
+        "time_range": {
+          "interval_80pct_residuals": [
+            -7.69,
+            12.92
+          ],
+          "coverage": {
+            "target": 0.8,
+            "n_projects": 81,
+            "n_companies": 4,
+            "random_fold_range": 0.605,
+            "random_fold_range_by_company": {
+              "C01": 0.423,
+              "C02": 0.708,
+              "C03": 0.75,
+              "EXT": 0.429
+            },
+            "new_company_range": 0.765,
+            "new_company_range_by_company": {
+              "C01": 0.654,
+              "C02": 0.917,
+              "C03": 0.792,
+              "EXT": 0.571
+            }
+          }
+        },
+        "cost_range": {
+          "interval_80pct_residuals": [
+            -8.0,
+            8.79
+          ],
+          "coverage": {
+            "target": 0.8,
+            "n_projects": 80,
+            "n_companies": 4,
+            "random_fold_range": 0.512,
+            "random_fold_range_by_company": {
+              "C01": 0.115,
+              "C02": 0.625,
+              "C03": 0.833,
+              "EXT": 0.5
+            },
+            "new_company_range": 0.675,
+            "new_company_range_by_company": {
+              "C01": 0.077,
+              "C02": 1.0,
+              "C03": 1.0,
+              "EXT": 0.667
+            }
+          }
         }
+      },
+      "earned_value_formula": {
+        "formula": "planned duration / SPI",
+        "n_projects": 81,
+        "forecast_too_low": 81,
+        "mean_error_pct_points": -30.6,
+        "score": {
+          "mae": 30.6,
+          "rmse": 35.15,
+          "r2": -2.09
+        },
+        "model_unseen_company": {
+          "mae": 6.22,
+          "rmse": 8.88,
+          "r2": 0.803
+        },
+        "without_extreme_projects": {
+          "n_projects": 79,
+          "score": {
+            "mae": 28.17,
+            "rmse": 29.35,
+            "r2": -8.206
+          },
+          "model_unseen_company": {
+            "mae": 5.44,
+            "rmse": 6.71,
+            "r2": 0.518
+          }
+        },
+        "mae_by_company": {
+          "C01": {
+            "formula": 33.86,
+            "model_unseen_company": 7.07
+          },
+          "C02": {
+            "formula": 25.59,
+            "model_unseen_company": 4.53
+          },
+          "C03": {
+            "formula": 25.58,
+            "model_unseen_company": 4.83
+          },
+          "EXT": {
+            "formula": 52.88,
+            "model_unseen_company": 13.68
+          }
+        },
+        "ranking_auc": {
+          "formula": 0.852,
+          "model_unseen_company": 0.854
+        },
+        "note": "The formula has nothing to train, so it is the same with random folds and with a company left out. ranking_auc: how well each forecast orders projects above the high-risk threshold; 0.5 is chance."
       },
       "spi_only_linear": {
         "mae": 6.376,
@@ -275,29 +377,79 @@
             "rmse": 12.733,
             "r2": 0.594
           },
-          "high_risk_auc": 0.822
+          "high_risk_auc": 0.822,
+          "time_range": {
+            "interval_80pct_residuals": [
+              -9.48,
+              16.3
+            ],
+            "coverage": {
+              "target": 0.8,
+              "n_projects": 81,
+              "n_companies": 4,
+              "random_fold_range": 0.716,
+              "random_fold_range_by_company": {
+                "C01": 0.731,
+                "C02": 0.917,
+                "C03": 0.625,
+                "EXT": 0.286
+              },
+              "new_company_range": 0.901,
+              "new_company_range_by_company": {
+                "C01": 0.962,
+                "C02": 1.0,
+                "C03": 0.875,
+                "EXT": 0.429
+              }
+            }
+          },
+          "cost_range": {
+            "interval_80pct_residuals": [
+              -11.07,
+              10.55
+            ],
+            "coverage": {
+              "target": 0.8,
+              "n_projects": 80,
+              "n_companies": 4,
+              "random_fold_range": 0.537,
+              "random_fold_range_by_company": {
+                "C01": 0.385,
+                "C02": 0.5,
+                "C03": 0.792,
+                "EXT": 0.333
+              },
+              "new_company_range": 0.875,
+              "new_company_range_by_company": {
+                "C01": 0.923,
+                "C02": 0.917,
+                "C03": 0.875,
+                "EXT": 0.5
+              }
+            }
+          }
         }
       },
       "top_drivers": [
         {
           "key": "spi_25",
           "label": "SPI at 25% of time",
-          "mean_abs_shap": 11.266
+          "mean_abs_shap": 11.271
         },
         {
           "key": "late_payments_q1",
           "label": "IPCs paid more than 30 days late",
-          "mean_abs_shap": 5.746
+          "mean_abs_shap": 5.751
         },
         {
           "key": "variations_q1",
           "label": "Variation orders so far",
-          "mean_abs_shap": 1.993
+          "mean_abs_shap": 1.996
         },
         {
           "key": "cert_25",
           "label": "Value certified at 25% of time",
-          "mean_abs_shap": 1.0
+          "mean_abs_shap": 1.001
         },
         {
           "key": "cpi_25",
@@ -307,17 +459,17 @@
         {
           "key": "duration_setting",
           "label": "How the duration was set",
-          "mean_abs_shap": 0.784
+          "mean_abs_shap": 0.782
         },
         {
           "key": "subcontractor_q1",
           "label": "Subcontractor performance",
-          "mean_abs_shap": 0.556
+          "mean_abs_shap": 0.56
         },
         {
           "key": "planned_months",
           "label": "Original contract duration",
-          "mean_abs_shap": 0.481
+          "mean_abs_shap": 0.483
         }
       ]
     },
@@ -327,12 +479,12 @@
       "n_encoded_columns": 13,
       "time_overrun": {
         "mae": {
-          "mean": 3.118,
-          "std": 0.132
+          "mean": 3.114,
+          "std": 0.133
         },
         "rmse": {
-          "mean": 4.326,
-          "std": 0.159
+          "mean": 4.311,
+          "std": 0.156
         },
         "r2": {
           "mean": 0.953,
@@ -340,7 +492,7 @@
         },
         "baseline_median_mae": 9.75,
         "interval_80pct_residuals": [
-          -2.37,
+          -2.39,
           5.48
         ]
       },
@@ -400,8 +552,8 @@
       },
       "leave_company_out": {
         "time_overrun": {
-          "mae": 4.18,
-          "rmse": 6.842,
+          "mae": 4.166,
+          "rmse": 6.838,
           "r2": 0.883
         },
         "cost_overrun": {
@@ -414,7 +566,109 @@
           "mae": 3.758,
           "rmse": 7.597,
           "r2": 0.856
+        },
+        "time_range": {
+          "interval_80pct_residuals": [
+            -2.44,
+            13.67
+          ],
+          "coverage": {
+            "target": 0.8,
+            "n_projects": 81,
+            "n_companies": 4,
+            "random_fold_range": 0.728,
+            "random_fold_range_by_company": {
+              "C01": 0.923,
+              "C02": 0.708,
+              "C03": 0.583,
+              "EXT": 0.571
+            },
+            "new_company_range": 0.852,
+            "new_company_range_by_company": {
+              "C01": 1.0,
+              "C02": 0.875,
+              "C03": 0.75,
+              "EXT": 0.571
+            }
+          }
+        },
+        "cost_range": {
+          "interval_80pct_residuals": [
+            -5.51,
+            7.66
+          ],
+          "coverage": {
+            "target": 0.8,
+            "n_projects": 80,
+            "n_companies": 4,
+            "random_fold_range": 0.662,
+            "random_fold_range_by_company": {
+              "C01": 0.423,
+              "C02": 0.625,
+              "C03": 0.958,
+              "EXT": 0.667
+            },
+            "new_company_range": 0.787,
+            "new_company_range_by_company": {
+              "C01": 0.385,
+              "C02": 1.0,
+              "C03": 1.0,
+              "EXT": 0.833
+            }
+          }
         }
+      },
+      "earned_value_formula": {
+        "formula": "planned duration / SPI",
+        "n_projects": 81,
+        "forecast_too_low": 81,
+        "mean_error_pct_points": -18.34,
+        "score": {
+          "mae": 18.34,
+          "rmse": 21.22,
+          "r2": -0.126
+        },
+        "model_unseen_company": {
+          "mae": 4.17,
+          "rmse": 6.84,
+          "r2": 0.883
+        },
+        "without_extreme_projects": {
+          "n_projects": 79,
+          "score": {
+            "mae": 16.88,
+            "rmse": 17.74,
+            "r2": -2.366
+          },
+          "model_unseen_company": {
+            "mae": 3.46,
+            "rmse": 4.65,
+            "r2": 0.769
+          }
+        },
+        "mae_by_company": {
+          "C01": {
+            "formula": 19.95,
+            "model_unseen_company": 2.53
+          },
+          "C02": {
+            "formula": 15.23,
+            "model_unseen_company": 2.81
+          },
+          "C03": {
+            "formula": 15.22,
+            "model_unseen_company": 4.89
+          },
+          "EXT": {
+            "formula": 33.74,
+            "model_unseen_company": 12.41
+          }
+        },
+        "ranking_auc": {
+          "formula": 0.951,
+          "model_unseen_company": 0.955
+        },
+        "note": "The formula has nothing to train, so it is the same with random folds and with a company left out. ranking_auc: how well each forecast orders projects above the high-risk threshold; 0.5 is chance."
       },
       "spi_only_linear": {
         "mae": 3.638,
@@ -483,49 +737,99 @@
             "rmse": 11.618,
             "r2": 0.662
           },
-          "high_risk_auc": 0.872
+          "high_risk_auc": 0.872,
+          "time_range": {
+            "interval_80pct_residuals": [
+              -7.4,
+              12.9
+            ],
+            "coverage": {
+              "target": 0.8,
+              "n_projects": 81,
+              "n_companies": 4,
+              "random_fold_range": 0.617,
+              "random_fold_range_by_company": {
+                "C01": 0.615,
+                "C02": 0.708,
+                "C03": 0.625,
+                "EXT": 0.286
+              },
+              "new_company_range": 0.877,
+              "new_company_range_by_company": {
+                "C01": 0.962,
+                "C02": 0.958,
+                "C03": 0.833,
+                "EXT": 0.429
+              }
+            }
+          },
+          "cost_range": {
+            "interval_80pct_residuals": [
+              -7.76,
+              9.44
+            ],
+            "coverage": {
+              "target": 0.8,
+              "n_projects": 80,
+              "n_companies": 4,
+              "random_fold_range": 0.575,
+              "random_fold_range_by_company": {
+                "C01": 0.192,
+                "C02": 0.667,
+                "C03": 0.833,
+                "EXT": 0.833
+              },
+              "new_company_range": 0.662,
+              "new_company_range_by_company": {
+                "C01": 0.115,
+                "C02": 0.958,
+                "C03": 0.917,
+                "EXT": 0.833
+              }
+            }
+          }
         }
       },
       "top_drivers": [
         {
           "key": "spi_50",
           "label": "SPI at 50% of time",
-          "mean_abs_shap": 13.561
+          "mean_abs_shap": 13.512
         },
         {
           "key": "cert_50",
           "label": "Value certified at 50% of time",
-          "mean_abs_shap": 3.016
+          "mean_abs_shap": 3.02
         },
         {
           "key": "late_payments_q1",
           "label": "IPCs paid more than 30 days late",
-          "mean_abs_shap": 1.422
+          "mean_abs_shap": 1.417
         },
         {
           "key": "variations_q1",
           "label": "Variation orders so far",
-          "mean_abs_shap": 0.86
+          "mean_abs_shap": 0.867
         },
         {
           "key": "cert_25",
           "label": "Value certified at 25% of time",
-          "mean_abs_shap": 0.849
+          "mean_abs_shap": 0.846
         },
         {
           "key": "spi_25",
           "label": "SPI at 25% of time",
-          "mean_abs_shap": 0.664
+          "mean_abs_shap": 0.702
         },
         {
           "key": "cpi_25",
           "label": "CPI at 25% of time",
-          "mean_abs_shap": 0.58
+          "mean_abs_shap": 0.575
         },
         {
-          "key": "design_status",
-          "label": "Design status at award",
-          "mean_abs_shap": 0.41
+          "key": "subcontractor_q1",
+          "label": "Subcontractor performance",
+          "mean_abs_shap": 0.411
         }
       ]
     }
@@ -540,6 +844,17 @@
       "risk_F1": NaN,
       "loco_time_MAE": NaN,
       "loco_time_R2": NaN,
+      "loco_risk_AUC": NaN
+    },
+    {
+      "gate": "G25",
+      "model": "Earned value formula (planned duration / SPI)",
+      "time_MAE": 30.6,
+      "time_R2": -2.09,
+      "risk_AUC": NaN,
+      "risk_F1": NaN,
+      "loco_time_MAE": 30.6,
+      "loco_time_R2": -2.09,
       "loco_risk_AUC": NaN
     },
     {
@@ -654,12 +969,23 @@
     },
     {
       "gate": "G50",
+      "model": "Earned value formula (planned duration / SPI)",
+      "time_MAE": 18.34,
+      "time_R2": -0.126,
+      "risk_AUC": NaN,
+      "risk_F1": NaN,
+      "loco_time_MAE": 18.35,
+      "loco_time_R2": -0.127,
+      "loco_risk_AUC": NaN
+    },
+    {
+      "gate": "G50",
       "model": "SPI line + random forest on residuals, blended rows (production time model)",
-      "time_MAE": 3.12,
+      "time_MAE": 3.11,
       "time_R2": 0.953,
       "risk_AUC": 0.901,
       "risk_F1": 0.704,
-      "loco_time_MAE": 4.18,
+      "loco_time_MAE": 4.17,
       "loco_time_R2": 0.883,
       "loco_risk_AUC": 0.881
     },
@@ -752,5 +1078,5 @@
       "loco_risk_AUC": 0.901
     }
   ],
-  "training_seconds": 136.0
+  "training_seconds": 197.0
 }

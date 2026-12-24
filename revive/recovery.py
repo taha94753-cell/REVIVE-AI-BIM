@@ -84,8 +84,13 @@ def run_recovery(gate: str, spi, time_overrun_pct: float, high_risk_probability:
     if ok and simulate_risk:
         from .inference import get_predictor
         from .simulation import simulate
-        residuals = get_predictor().gates[gate]["meta"].get("time_residuals")
-        sim = simulate(acts, fc, crash, deadline, float(time_overrun_pct), residuals, after_acts=opt.get("network_after"))
+        g = get_predictor().gates[gate]
+        # same errors as the 80% range: the no-progress-report model without an SPI, measured on unseen companies
+        meta = g["fallback"] if spi in (None, "") and g.get("fallback") else g["meta"]
+        new = meta.get("new_company") or {}
+        sim = simulate(acts, fc, crash, deadline, float(time_overrun_pct),
+                       new.get("time_residuals") or g["meta"].get("time_residuals"),
+                       after_acts=opt.get("network_after"), weights=new.get("weights"))
     return {
         "gate": gate, "t0_day": round(t0, 1), "earned_schedule_day": round(fc["earned_schedule"], 1),
         "spi_used": spi_u, "duration_scale_k": round(fc["k"], 3),

@@ -90,7 +90,7 @@ The landing page (`/`) explains the product and holds the sign-up and sign-in fo
 | Recovery | The project's baseline schedule (P6 `.xer`, MS Project `.xml` or CSV) and the LP crash plan, time-cost curve, Gantt, Monte Carlo finish risk and *what drives the finish* (the share of simulated futures in which each activity is critical). |
 | Impact | Days, cost and carbon avoided, rework carbon at risk. |
 | Benchmark | The anonymised training dataset with cross-validated forecasts (formerly "Portfolio"); open a record as a worked example. |
-| Evidence | Cross-validated and leave-one-company-out metrics, model comparison against an SPI-only baseline and the old XGBoost design, robustness, predicted against actual, SHAP beeswarm, delay-cause ranking and limitations. |
+| Evidence | Cross-validated and leave-one-company-out metrics, model comparison against the earned value formula, an SPI-only baseline and the old XGBoost design, robustness, predicted against actual, SHAP beeswarm, delay-cause ranking and limitations. |
 
 ### Schedule analysis and progress updates
 
@@ -193,7 +193,16 @@ E-mail alerts: set `alerts.enabled: true` and the environment variables `SMTP_HO
 | 25% of contract time | 4.5 pts | 9.8 pts | 0.92 | 0.80 | 0.88 | 0.87 |
 | 50% of contract time | 3.1 pts | 9.8 pts | 0.95 | 0.88 | 0.94 | 0.92 |
 
-"Unseen company" is leave-one-company-out: trained on the other contractors, tested on the held-out one. Augmented records (scenario rows, not verified projects; `is_hypothetical` in the data) join the training side and are never scored. Ongoing projects are not used for training. Read `docs/DATA_NOTES.md` before quoting any number: it compares this design with SPI alone and with the earlier XGBoost model on all answers, and explains why the 25% cost forecast is indicative only.
+"Unseen company" is leave-one-company-out: trained on the other contractors, tested on the held-out one. Augmented records (scenario rows, not verified projects; `is_hypothetical` in the data) join the training side and are never scored. Ongoing projects are not used for training. 
+
+Two more checks, both on companies left out of training:
+
+| Checkpoint | Earned value formula (planned duration / SPI) | REVIVE, unseen company | SPI line alone, unseen company | 80% range held before | 80% range holds now |
+|---|---|---|---|---|---|
+| 25% of contract time | 30.6 pts | 6.2 pts | 6.5 pts | 60% | 76% |
+| 50% of contract time | 18.3 pts | 4.2 pts | 3.8 pts | 73% | 85% |
+
+Read `docs/DATA_NOTES.md` before quoting any number: it compares this design with SPI alone and with the earlier XGBoost model on all answers, and explains why the 25% cost forecast is indicative only.
 
 ## Repository layout
 
@@ -204,6 +213,8 @@ revive/                   Python package
   data.py                 workbook -> anonymised dataset + targets
   features.py             answers -> model matrix (same code for training and the web form)
   modeling.py             repeated CV, leave-one-company-out, baselines, final fit, SHAP, sensitivity
+  earned_value.py         the standard formula (planned duration / SPI), the benchmark for the time model
+  ranges.py               80% range for an unseen company and its nested coverage
   linear.py               sign-constrained ridge / logistic models with exact contributions, saved as JSON
   actions.py              forecast drivers -> reasons with an owner and one action
   inference.py            prediction, 80% range, contributions and actions per project, health score
@@ -239,7 +250,7 @@ bim/                      demo IFC model and linked schedule
 data/processed/           anonymised dataset used by the app
 models/                   trained models, model card, out-of-fold predictions
 reports/                  figures for the written report, comparison and sensitivity tables
-tests/                    pytest suite (73 tests, including test_security.py and test_delay.py)
+tests/                    pytest suite (145 tests, including test_security.py and test_delay.py)
 docs/                     architecture, security review, data notes, defence guide, deployment, roadmap
 ```
 

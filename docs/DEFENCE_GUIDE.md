@@ -53,6 +53,14 @@ If the network fails, open the phone link in a second browser window on the lapt
   - Repeated 5-fold cross-validation: every project is predicted by models that did not see it.
   - New completed projects are the external test, and `evaluate` excludes duplicates automatically.
 
+- **Does it beat the standard earned value formula?**
+  - On error, yes. Planned duration / SPI misses by 30.6 points at 25% and 18.3 at 50%; REVIVE misses by 6.2 and 4.2 on a company it has not seen.
+  - Say why. The formula was too low on all 81 projects, so most of the gain is calibration: one line fitted to SPI alone gets 6.5 and 3.8. At ranking projects by risk the formula is level with the model (AUC 0.85 against 0.85 at 25%, 0.95 against 0.96 at 50%).
+
+- **Is your 80% range really 80%?**
+  - For a new contractor it was not: the earlier range held for 60% of projects at 25% and 73% at 50%. The range now comes from errors on unseen companies and holds for 76% and 85%.
+  - It is measured on four company groups, so it is approximate. The weakest group is the seven external projects (57%).
+
 - **What about the hypothetical rows?**
   - 32 records, labelled throughout. Without them, R² is 0.65 at 25% and 0.80 at 50%; on completed projects only it is 0.65 and 0.76.
 
@@ -90,7 +98,7 @@ If the network fails, open the phone link in a second browser window on the lapt
   - The lost-day thresholds are stated in the config. Because the model already contains average weather effects, the outlook is an option, not a default.
 
 - **Where does the finish-date probability come from?**
-  - 2,000 simulations using the model's own cross-validation errors plus activity-level variation.
+  - 2,000 simulations using the model's own errors on companies left out of training, plus activity-level variation.
   - The spread is measured model error, not an invented number. The activity spread is a stated assumption in config.yaml.
 
 ## Do not claim

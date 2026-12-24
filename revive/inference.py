@@ -20,6 +20,11 @@ Applicability (is this project like the ones the model learned from?)
     "at the edge", beyond the outside percentile "outside".
   The forecast is still shown; the status and reasons travel with it, so nobody reads a confident number
   for a project the data never covered.
+
+The 80% range
+  A project typed into the form belongs to a contractor the model has never seen, so its range comes from
+  the leave-one-company-out errors (ranges.py). The narrower range from the random folds is returned next
+  to it, and is the main one only for a dataset project (its company was in training).
 """
 from __future__ import annotations
 
@@ -32,6 +37,7 @@ import pandas as pd
 from .actions import actions_for
 from .config import load_config, models_dir
 from .data import load_clean
+from .earned_value import FORMULA, formula_overrun
 from .features import column_to_field, display_value, encode, encode_one, gate_fields
 from .modeling import contributions, load_model
 from .schema import FIELD_BY_KEY, FIELDS
@@ -214,6 +220,14 @@ class Predictor:
             time_m, cost_m, risk_m = g["time"], g["cost"], g["risk"]
             lo, hi = g["meta"]["time_interval_residuals"]
             clo, chi = g["meta"]["cost_interval_residuals"]
+        known, known_cost = (lo, hi), (clo, chi)
+        # dataset projects belong to a company the model was trained on; everything else is a new company
+        in_training = bool(source_project_id) and not self.oof.empty and \
+            bool(self.oof.loc[self.oof["project_id"] == source_project_id, f"{gate}_time"].notna().any())
+        new = (fb or g["meta"]).get("new_company")
+        if new and not in_training:
+            lo, hi = new["time_interval_residuals"]
+            clo, chi = new["cost_interval_residuals"]
         t = float(time_m.predict(X)[0])
         c = float(cost_m.predict(X)[0])
         p = float(risk_m.predict_proba(X)[0, 1])
@@ -232,6 +246,9 @@ class Predictor:
             "time_interval_pct": [round(t + lo, 1), round(t + hi, 1)],
             "cost_overrun_pct": round(c, 1),
             "cost_interval_pct": [round(c + clo, 1), round(c + chi, 1)],
+            "interval_basis": "new_company" if new and not in_training else "known_company",
+            "time_interval_known_company_pct": [round(t + v, 1) for v in known],
+            "cost_interval_known_company_pct": [round(c + v, 1) for v in known_cost],
             "high_risk_probability": round(p, 3),
             "high_risk_threshold_pct": load_config()["training"]["high_risk_threshold_pct"],
             "band": risk_band(t),
@@ -244,6 +261,13 @@ class Predictor:
             "missing_inputs": missing,
             "mode": "no_progress_report" if fb else "standard",
         }
+        if result["interval_basis"] == "new_company":
+            result["interval_note"] = (
+                f"The 80% range is for a contractor the model has not seen. In testing it held for "
+                f"{100 * new['time_coverage']:.0f}% of {new['n_projects']} projects whose company was left out "
+                f"({new['n_companies']} company groups, so read it as approximate); the cost range held for "
+                f"{100 * new['cost_coverage']:.0f}%.")
+        result["earned_value"] = self._earned_value(gate, spi)
         if fb:
             result["mode_note"] = ("No SPI was given, so this forecast comes from the no-progress-report model. "
                                    "It is less precise than a forecast with SPI, most of all for a contractor it has not seen.")
@@ -262,6 +286,18 @@ class Predictor:
                     "actual_time_overrun_pct": _safe(r.get("actual_time_overrun_pct")),
                 }
         return result
+
+    def _earned_value(self, gate: str, spi) -> dict | None:
+        """The standard formula for the same project, with its own test record (None without an SPI)."""
+        overrun = formula_overrun(spi)
+        if overrun is None:
+            return None
+        out = {"formula": FORMULA, "overrun_pct": round(overrun, 1)}
+        ev = self.card["gates"].get(gate, {}).get("earned_value_formula")
+        if ev:
+            out["note"] = (f"In testing the formula was too low on {ev['forecast_too_low']} of {ev['n_projects']} completed "
+                           f"projects, by {abs(ev['mean_error_pct_points']):.0f} percentage points on average.")
+        return out
 
     # ------------------------------------------------------------------
     def portfolio(self) -> list[dict]:

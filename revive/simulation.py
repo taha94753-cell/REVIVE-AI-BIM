@@ -3,9 +3,10 @@ Monte Carlo finish-date risk: how likely is the project to finish by the target,
 now and with the optimised recovery plan?
 
 Two sources of uncertainty are sampled together (default 2,000 runs):
-  1. Forecast error of the ML model. Each run adds one cross-validation residual
-     (actual - out-of-fold forecast, resampled with replacement) to the forecast
-     overrun, so the spread is the model's measured error, not an invented one.
+  1. Forecast error of the ML model. Each run adds one leave-one-company-out residual
+     (actual - forecast by a model that never saw the company, resampled with replacement,
+     every company equally likely) to the forecast overrun, so the spread is the model's
+     measured error for a new contractor, the same errors as the 80% range (ranges.py).
   2. Activity-level variation. Each remaining activity duration is multiplied by a
      triangular factor (config: simulation.activity_spread, default 0.92 / 1.00 / 1.12,
      skewed late as construction durations usually are).
@@ -73,8 +74,10 @@ def criticality(order, active, preds, t0, dur: np.ndarray, idx: dict) -> np.ndar
 
 
 def simulate(acts: list[Activity], fc: dict, crash_days: dict, deadline: float, overrun_pct: float,
-             residuals: list[float] | None = None, after_acts: list[Activity] | None = None) -> dict:
-    """after_acts: the programme with the recovery plan's fast-tracking (overlaps as leads), if any."""
+             residuals: list[float] | None = None, after_acts: list[Activity] | None = None,
+             weights: list[float] | None = None) -> dict:
+    """after_acts: the programme with the recovery plan's fast-tracking (overlaps as leads), if any.
+    weights: how likely each residual is to be drawn (equal when None)."""
     cfg = load_config()["simulation"]
     n, rng = int(cfg["samples"]), np.random.default_rng(int(cfg["seed"]))
     lo, mode, hi = cfg["activity_spread"]
@@ -91,7 +94,8 @@ def simulate(acts: list[Activity], fc: dict, crash_days: dict, deadline: float, 
     span = (fc["forecast_finish"] - t0) / k          # remaining CPM length at unit scale
 
     if residuals:
-        err = rng.choice(np.asarray(residuals, dtype=float), size=n, replace=True)
+        w = None if weights is None else np.asarray(weights, dtype=float)
+        err = rng.choice(np.asarray(residuals, dtype=float), size=n, replace=True, p=None if w is None else w / w.sum())
     else:
         err = rng.normal(0, 8.0, size=n)
     target = planned * (1 + (overrun_pct + err) / 100.0)
@@ -130,6 +134,6 @@ def simulate(acts: list[Activity], fc: dict, crash_days: dict, deadline: float, 
         "drivers": drivers,
         "hist": {"edges_months": np.round(edges, 2).tolist(), "before": (hb / n).round(4).tolist(),
                  "after": (ha / n).round(4).tolist()},
-        "method": f"{n} Monte Carlo runs: cross-validation forecast error resampled, "
+        "method": f"{n} Monte Carlo runs: forecast error on companies left out of training resampled, "
                   f"activity durations x triangular({lo}, {mode}, {hi}).",
     }
