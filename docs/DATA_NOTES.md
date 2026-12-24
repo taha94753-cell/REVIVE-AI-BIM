@@ -254,3 +254,46 @@ unchanged because the new projects have no measured progress data.
 - Five time-model variants were compared on the same folds before choosing this one, so the
   chosen figures carry a little selection optimism; external testing on new contractors with
   measured SPI is the check that settles it.
+
+### Earned value benchmark and range for a new contractor (24 December 2026)
+
+The trained models and their scores are the same as above to rounding; two checks were added.
+
+**Standard earned value formula** (overrun = 1/SPI - 1, nothing trained), same 81 projects:
+
+| | 25%: MAE | 25%: R² | 25%: ranking AUC | 50%: MAE | 50%: R² | 50%: ranking AUC |
+|---|---|---|---|---|---|---|
+| Planned duration / SPI | 30.6 | -2.09 | 0.852 | 18.3 | -0.13 | 0.951 |
+| REVIVE, unseen company | 6.2 | 0.80 | 0.854 | 4.2 | 0.88 | 0.955 |
+| SPI line alone, unseen company | 6.5 | 0.74 | | 3.8 | 0.86 | |
+| Median guess | 9.8 | | | 9.8 | | |
+
+The formula was too low on every one of the 81 projects (one blank 25% and 50% SPI is filled with the
+median) and does worse than guessing the median.
+SPI at 25% runs only from 0.80 to 0.98, so the formula can never forecast more than 25% overrun,
+while the median recorded overrun is 35.8%. Ranking AUC scores the overrun forecast itself at
+the 40% threshold: there the formula and the model are level. So the honest claim is that SPI orders
+these projects well, that the formula turns it into a badly scaled number, and that a model fitted
+to completed projects corrects the scale. It is not evidence that the forest alone beats earned
+value; the SPI line does most of that work, and at 50% it has the lower error. That the gap has
+the same sign on all 81 projects should also be checked against how SPI was recorded (audit).
+Without the two projects above 150%: formula 28.2 / 16.9, REVIVE on an unseen company 5.4 / 3.5.
+
+**80% range.** The old range used random-fold errors. For a company left out of training it held for:
+
+| Forecast | Old range | New range | New range by company (C01, C02, C03, external) |
+|---|---|---|---|
+| Time, 25% | 60% | 76% | 65%, 92%, 79%, 57% |
+| Time, 50% | 73% | 85% | 100%, 88%, 75%, 57% |
+| Time without SPI, 25% | 72% | 90% | 96%, 100%, 88%, 43% |
+| Time without SPI, 50% | 62% | 88% | 96%, 96%, 83%, 43% |
+| Cost, 25% | 51% | 68% | 8%, 100%, 100%, 67% |
+| Cost, 50% | 66% | 79% | 38%, 100%, 100%, 83% |
+
+The new range is the 10th to 90th percentile of leave-one-company-out errors with every company
+counted equally (`ranges.py`), and its coverage is nested. It is wider: 20.6 points against 13.6 at
+25%, 16.1 against 7.9 at 50%. Pooling the errors without weights gave nearly the same coverage in a
+first test; taking the widest company gave 83% and 90% but ranges of 40 to 46 points, too wide to
+use. Limits: four company groups, so one company moves the figures; the external group stays well
+below 80%; and the cost range fails for C01, so treat the cost range as indicative. The Monte Carlo
+now draws the same errors, so the chance of finishing on time changes a little for every project.

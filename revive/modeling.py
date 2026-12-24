@@ -21,8 +21,10 @@ Leave-one-company-out
   split, so they flatter a model that has learnt a contractor's habits. The
   card therefore also reports leave-one-company-out scores (train on the
   other contractors, predict the held-out one), the honest answer to "will
-  this work for a company it has never seen?", next to two baselines: the
-  median, and a linear model on SPI alone.
+  this work for a company it has never seen?", next to three baselines: the
+  median, a linear model on SPI alone, and the standard earned value formula
+  (earned_value.py). The 80% range shown for a new project is built from these
+  leave-one-company-out errors (ranges.py), not from the random folds.
 """
 from __future__ import annotations
 
@@ -48,9 +50,11 @@ from sklearn.svm import SVC, SVR
 
 from .config import load_config, models_dir, reports_dir
 from .data import load_clean
+from .earned_value import FORMULA, EarnedValueModel
 from .features import column_to_field, encode, feature_set
 from .forest import FORMAT as FOREST_FORMAT, HYBRID_FORMAT, ForestModel, HybridModel
 from .linear import LinearModel
+from .ranges import company_weights, holds, nested_holds, share_by_company, weighted_range
 from .schema import CORE_DIRECTION, FIELD_BY_KEY, LEAKAGE_EXCLUDED
 
 
@@ -253,6 +257,51 @@ def _cv_classification(make_model, X, y, repeats, folds, seed, groups=None, extr
     return _summarise(per_rep), oof.mean(axis=0)
 
 
+def _new_company_range(make_model, X, y, groups, seed, loco_oof, known_range, extra=None, blend=False) -> dict:
+    """The 80% range for an unseen company (ranges.py) and how often it, and the range from the random
+    folds, held for a company left out of training."""
+    def loco_predict(rows):
+        return _cv_regression(make_model, X.iloc[rows].reset_index(drop=True), y.iloc[rows].reset_index(drop=True),
+                              1, None, seed, groups=groups[rows], extra=extra, blend=blend)[1]
+    resid = y.to_numpy() - loco_oof
+    lo, hi = weighted_range(resid, groups)
+    before = holds(y, loco_oof, *known_range)
+    after = nested_holds(loco_predict, y, groups, loco_oof)
+    return {"range": [lo, hi], "residuals": resid,
+            "coverage": {"target": 0.8, "n_projects": int(len(y)), "n_companies": int(len(np.unique(groups))),
+                         "random_fold_range": round(float(before.mean()), 3),
+                         "random_fold_range_by_company": share_by_company(before, groups),
+                         "new_company_range": round(float(after.mean()), 3),
+                         "new_company_range_by_company": share_by_company(after, groups)}}
+
+
+def _earned_value_report(y, raw, ev, loco_oof, groups, threshold) -> dict:
+    """The formula against the model, both on projects of a company the model did not see."""
+    y, late = y.to_numpy(), (raw > threshold).to_numpy()
+    inside = (raw <= load_config()["training"]["time_overrun_clip_pct"]).to_numpy()
+
+    def score(p, m):
+        return {"mae": round(float(mean_absolute_error(y[m], p[m])), 2),
+                "rmse": round(float(np.sqrt(mean_squared_error(y[m], p[m]))), 2),
+                "r2": round(float(r2_score(y[m], p[m])), 3)}
+    every = np.ones(len(y), bool)
+    return {
+        "formula": FORMULA, "n_projects": int(len(y)),
+        "forecast_too_low": int((ev < y).sum()),
+        "mean_error_pct_points": round(float((ev - y).mean()), 2),
+        "score": score(ev, every), "model_unseen_company": score(loco_oof, every),
+        "without_extreme_projects": {"n_projects": int(inside.sum()), "score": score(ev, inside),
+                                     "model_unseen_company": score(loco_oof, inside)},
+        "mae_by_company": {str(c): {"formula": score(ev, groups == c)["mae"],
+                                    "model_unseen_company": score(loco_oof, groups == c)["mae"]}
+                           for c in np.unique(groups)},
+        "ranking_auc": {"formula": round(float(roc_auc_score(late, ev)), 3),
+                        "model_unseen_company": round(float(roc_auc_score(late, loco_oof)), 3)},
+        "note": "The formula has nothing to train, so it is the same with random folds and with a company left out. "
+                "ranking_auc: how well each forecast orders projects above the high-risk threshold; 0.5 is chance.",
+    }
+
+
 def _summarise(per_rep: list[dict]) -> dict:
     keys = per_rep[0].keys()
     return {k: {"mean": float(np.mean([r[k] for r in per_rep])), "std": float(np.std([r[k] for r in per_rep]))}
@@ -404,8 +453,11 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         majority = max(T_risk.mean(), 1 - T_risk.mean())
 
         # ---- leave-one-company-out (does it work for an unseen contractor?) --
-        loco_time, _ = _cv_regression(lambda: _time_reg(reg_params), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=blend)
-        loco_cost, _ = _cv_regression(lambda: _reg(), Xc, yc, 1, folds, seed, groups=groups[cmask], extra=ex_c)
+        loco_time, loco_time_oof = _cv_regression(lambda: _time_reg(reg_params), X, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=blend)
+        loco_cost, loco_cost_oof = _cv_regression(lambda: _reg(), Xc, yc, 1, folds, seed, groups=groups[cmask], extra=ex_c)
+        new_time = _new_company_range(lambda: _time_reg(reg_params), X, T["time"], groups, seed, loco_time_oof,
+                                      (q_lo, q_hi), extra=ex_t, blend=blend)
+        new_cost = _new_company_range(lambda: _reg(), Xc, yc, groups[cmask], seed, loco_cost_oof, (c_lo, c_hi), extra=ex_c)
         loco_risk, loco_prob = _cv_classification(lambda: _clf(), Xr, T_risk, 1, folds, seed, groups=groups_all, extra=ex_r)
         risk_split = None
         if risk_only.any():
@@ -432,6 +484,13 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         spi_rand, _ = _cv_regression(lambda: LinearModel("reg", signs=_signs()), X[spi_cols], T["time"], reps, folds, seed, extra=ex_t)
         spi_loco, _ = _cv_regression(lambda: LinearModel("reg", signs=_signs()), X[spi_cols], T["time"], 1, folds, seed, groups=groups, extra=ex_t)
 
+        # ---- the standard earned value formula: nothing is trained ------
+        ev_col = [f"spi_{gate[1:]}"]
+        ev_score, ev_pred = _cv_regression(EarnedValueModel, X[ev_col], T["time"], reps, folds, seed)
+        ev_loco, _ = _cv_regression(EarnedValueModel, X[ev_col], T["time"], 1, folds, seed, groups=groups)
+        ev_report = _earned_value_report(T["time"], df["time_overrun_pct"], ev_pred, loco_time_oof, groups,
+                                         tcfg["high_risk_threshold_pct"])
+
         # ---- no-progress-report model (used when SPI is left blank) ------
         # The production random forest on everything except SPI and CPI. A linear model on
         # these inputs is no better than the median for an unseen contractor; the forest is.
@@ -440,10 +499,24 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
         fb_time, fb_oof = _cv_regression(_fb_reg, Xf, T["time"], reps, folds, seed, extra=ex_t, blend=True)
         fb_cost, fb_oof_cost = _cv_regression(_fb_reg, Xfc, yc, reps, folds, seed, extra=ex_c)
         fb_risk, _ = _cv_classification(_fb_clf, Xf, T["risk"], reps, folds, seed, extra=ex_r)
-        fb_loco, _ = _cv_regression(_fb_reg, Xf, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=True)
+        fb_loco, fb_loco_oof = _cv_regression(_fb_reg, Xf, T["time"], 1, folds, seed, groups=groups, extra=ex_t, blend=True)
         fb_loco_risk, _ = _cv_classification(_fb_clf, Xf, T["risk"], 1, folds, seed, groups=groups, extra=ex_r)
         fq_lo, fq_hi = np.quantile(T["time"].to_numpy() - fb_oof, [0.10, 0.90])
         fc_lo, fc_hi = np.quantile(yc.to_numpy() - fb_oof_cost, [0.10, 0.90])
+        _, fb_loco_cost_oof = _cv_regression(_fb_reg, Xfc, yc, 1, folds, seed, groups=groups[cmask], extra=ex_c)
+        fb_new_time = _new_company_range(_fb_reg, Xf, T["time"], groups, seed, fb_loco_oof, (fq_lo, fq_hi), extra=ex_t, blend=True)
+        fb_new_cost = _new_company_range(_fb_reg, Xfc, yc, groups[cmask], seed, fb_loco_cost_oof, (fc_lo, fc_hi), extra=ex_c)
+        weights = [round(float(w), 6) for w in company_weights(groups)]
+
+        def _new_company_meta(t, c):
+            return {"time_interval_residuals": t["range"], "cost_interval_residuals": c["range"],
+                    "time_residuals": [round(float(v), 2) for v in t["residuals"]], "weights": weights,
+                    "time_coverage": t["coverage"]["new_company_range"], "cost_coverage": c["coverage"]["new_company_range"],
+                    "n_projects": int(len(X)), "n_companies": t["coverage"]["n_companies"]}
+
+        def _new_company_card(r):
+            return {"interval_80pct_residuals": [round(v, 2) for v in r["range"]], "coverage": r["coverage"]}
+
         _fb_reg().fit(*blend_rows(*_with_extra(Xf, T["time"], ex_t), seed)).save_model(gdir / "time_noevm.json")
         _fb_reg().fit(*_with_extra(Xfc, yc, ex_c)).save_model(gdir / "cost_noevm.json")
         _fb_clf().fit(*_with_extra(Xf, T["risk"], ex_r)).save_model(gdir / "risk_noevm.json")
@@ -465,10 +538,12 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
                 "time_interval_residuals": [float(q_lo), float(q_hi)],
                 "time_residuals": [round(float(v), 2) for v in resid],
                 "cost_interval_residuals": [float(c_lo), float(c_hi)],
+                "new_company": _new_company_meta(new_time, new_cost),
                 "time_params": reg_params, "n_train": int(len(X)), "n_train_cost": int(cmask.sum()),
                 "fallback": {"columns": fb_cols,
                              "time_interval_residuals": [float(fq_lo), float(fq_hi)],
-                             "cost_interval_residuals": [float(fc_lo), float(fc_hi)]}}
+                             "cost_interval_residuals": [float(fc_lo), float(fc_hi)],
+                             "new_company": _new_company_meta(fb_new_time, fb_new_cost)}}
         (gdir / "meta.json").write_text(json.dumps(meta, indent=2))
 
         card["gates"][gate] = {
@@ -484,7 +559,10 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
                 "cost_overrun": {k: round(v["mean"], 3) for k, v in loco_cost.items()},
                 "high_risk_auc": round(loco_risk["auc"]["mean"], 3),
                 "spi_only_linear": {k: round(v["mean"], 3) for k, v in spi_loco.items()},
+                "time_range": _new_company_card(new_time),
+                "cost_range": _new_company_card(new_cost),
             },
+            "earned_value_formula": ev_report,
             "spi_only_linear": {k: round(v["mean"], 3) for k, v in spi_rand.items()},
             "no_progress_report": {
                 "model": "random forest without SPI or CPI",
@@ -493,7 +571,9 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
                 "cost_overrun": _round(fb_cost),
                 "high_risk": _round(fb_risk),
                 "leave_company_out": {"time_overrun": {k: round(v["mean"], 3) for k, v in fb_loco.items()},
-                                      "high_risk_auc": round(fb_loco_risk["auc"]["mean"], 3)},
+                                      "high_risk_auc": round(fb_loco_risk["auc"]["mean"], 3),
+                                      "time_range": _new_company_card(fb_new_time),
+                                      "cost_range": _new_company_card(fb_new_cost)},
             },
             "top_drivers": glob["ranking"][:8],
         }
@@ -510,6 +590,7 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
             if hybrid:
                 prod = "SPI line + random forest on residuals, blended rows (production time model)"
             comparison.append(_comparison_row(gate, "Median baseline", {"mae": {"mean": base_mae, "std": 0}}, None))
+            comparison.append(_comparison_row(gate, "Earned value formula (planned duration / SPI)", ev_score, None, ev_loco))
             comparison.append(_comparison_row(gate, prod, m_time, m_risk, loco_time, loco_risk))
             comparison.append(_comparison_row(gate, "Linear, SPI only", spi_rand, None, spi_loco))
             if hybrid and model_kind() == "forest":     # the previous production time model, same folds
@@ -574,6 +655,10 @@ def train(compare: bool = True, tune: bool = False, verbose: bool = True) -> dic
                   f"R2 {t['r2']['mean']:.2f} | high-risk AUC {r['auc']['mean']:.3f}, F1 {r['f1']['mean']:.3f} | "
                   f"leave-company-out MAE {lc['time_overrun']['mae']:.1f}, R2 {lc['time_overrun']['r2']:.2f}, "
                   f"AUC {lc['high_risk_auc']:.3f}")
+            ev, cov = v["earned_value_formula"], lc["time_range"]["coverage"]
+            print(f"     earned value formula MAE {ev['score']['mae']:.1f}, too low on {ev['forecast_too_low']} of "
+                  f"{ev['n_projects']} | 80% range held for an unseen company: {100 * cov['random_fold_range']:.0f}% with "
+                  f"random-fold errors, {100 * cov['new_company_range']:.0f}% with unseen-company errors")
         print(f"Saved models to {out_dir}  ({card['training_seconds']} s)")
     return card
 

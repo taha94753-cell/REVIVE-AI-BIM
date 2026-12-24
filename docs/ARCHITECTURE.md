@@ -36,11 +36,12 @@ Settings: shallow trees (depth 2, 600 rounds, learning rate 0.03) suit 121 recor
 
 **Validation:** 5-fold cross-validation repeated 3 times. Every project is predicted by models that never saw it (out-of-fold). The final models are then refitted on all records. Comparators on the same folds, each also scored leave-one-company-out:
 - median baseline;
+- the standard earned value formula, planned duration / SPI (`earned_value.py`);
 - Random Forest;
 - SVM (RBF);
 - Ridge / logistic regression.
 
-**80% range:** the 10th and 90th percentiles of the out-of-fold residuals, added to each forecast (empirical, split-conformal style).
+**80% range:** the 10th and 90th percentiles of the leave-one-company-out errors, every company counted equally, added to each forecast (`ranges.py`). A project typed into the app belongs to a contractor the model has not seen, and random-fold errors gave a range too narrow for one. Dataset projects keep the random-fold range. The coverage in the model card is nested: the company being scored is left out of the model and of the range.
 
 ## 4. Explanation (TreeSHAP)
 `shap.TreeExplainer` gives exact Shapley values for tree ensembles. Contributions of one-hot columns are summed per question. The result:
@@ -130,7 +131,7 @@ Every factor is in config.yaml and marked VERIFY.
 
 ## 11. Monte Carlo finish-date risk
 - 2,000 runs through the same CPM network, with two sources of variation:
-  - the ML forecast error, resampled from the cross-validation residuals;
+  - the ML forecast error, resampled from the leave-one-company-out errors, every company equally likely (the same errors as the 80% range);
   - each remaining activity multiplied by a triangular factor (0.92 / 1.00 / 1.12, config `simulation`).
 - Crash days from the LP are applied proportionally, giving P50/P80 finish and the chance of meeting the target with and without the plan.
 - The simulated P50 sits later than the single-point forecast. This is the merge-event bias of parallel paths, a known effect in probabilistic scheduling.

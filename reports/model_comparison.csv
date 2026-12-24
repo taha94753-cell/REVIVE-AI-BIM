@@ -1,5 +1,6 @@
 gate,model,time_MAE,time_R2,risk_AUC,risk_F1,loco_time_MAE,loco_time_R2,loco_risk_AUC
 G25,Median baseline,9.75,,,,,,
+G25,Earned value formula (planned duration / SPI),30.6,-2.09,,,30.6,-2.09,
 G25,"SPI line + random forest on residuals, blended rows (production time model)",4.5,0.921,0.87,0.686,6.22,0.803,0.837
 G25,"Linear, SPI only",6.38,0.753,,,6.5,0.738,
 G25,"Random Forest, blended training rows (previous production)",4.3,0.917,,,6.07,0.641,
@@ -10,7 +11,8 @@ G25,"XGBoost, core questions",5.4,0.717,0.827,0.667,7.08,0.465,0.853
 G25,"Random Forest, no blended rows",5.3,0.782,0.871,0.682,6.27,0.633,0.888
 G25,SVM (RBF),6.6,0.485,0.848,0.718,7.59,0.284,0.868
 G50,Median baseline,9.75,,,,,,
-G50,"SPI line + random forest on residuals, blended rows (production time model)",3.12,0.953,0.901,0.704,4.18,0.883,0.881
+G50,Earned value formula (planned duration / SPI),18.34,-0.126,,,18.35,-0.127,
+G50,"SPI line + random forest on residuals, blended rows (production time model)",3.11,0.953,0.901,0.704,4.17,0.883,0.881
 G50,"Linear, SPI only",3.64,0.873,,,3.76,0.856,
 G50,"Random Forest, blended training rows (previous production)",3.6,0.935,,,5.16,0.734,
 G50,"Random forest, no SPI or CPI (fallback)",5.28,0.883,0.874,0.734,7.04,0.662,0.872
