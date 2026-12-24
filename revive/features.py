@@ -1,12 +1,13 @@
 """
-Feature encoding: human-readable answers -> numeric matrix for XGBoost.
+Feature encoding: human-readable answers -> numeric matrix for the models.
 
 * category  -> one-hot columns, e.g. "project_type=Highway"
 * ordinal   -> one number (band midpoint or rank); "Don't know" -> NaN
 * number    -> as entered; blank -> NaN
 
-Missing values are left as NaN on purpose: XGBoost learns a default branch
-direction for missing data, so no imputation (and no invented values) is needed.
+Missing values are left as NaN here and each model deals with them: the forests fill
+a blank with the training median (forest.py) and the SPI line with the training mean
+(linear.py). When SPI is blank the app uses the model trained without SPI and CPI.
 The same function encodes the training table and a single web-form submission,
 which guarantees identical columns at training and inference time.
 """

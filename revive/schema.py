@@ -30,7 +30,7 @@ def norm(value) -> str:
     return s
 
 
-UNKNOWN = None  # ordinal value meaning "don't know" -> NaN (XGBoost handles missing natively)
+UNKNOWN = None  # ordinal value meaning "don't know" -> NaN (each model fills blanks, see features.py)
 
 # band midpoints turn count ranges into interpretable numbers
 COUNT_SMALL = [("0", 0), ("1-2", 1.5), ("3-5", 4), ("6-10", 8), ("More than 10", 12)]
